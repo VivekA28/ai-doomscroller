@@ -1,9 +1,10 @@
-"""Run the LLM-planned agent with an actual visible YouTube player.
+"""Run Doomscroller using free-tier provider failover with a local fallback.
 
-Run from the backend directory:
-    python run_live_agent.py --max-steps 8
+Run from backend/:
+    python run_live_agent.py --planner auto --max-steps 8
 
-Requires YOUTUBE_API_KEY and OPENAI_API_KEY in backend/.env.
+The .env file is loaded relative to this file. Only YOUTUBE_API_KEY is
+required to run local mode. Remote LLM providers are optional.
 """
 from __future__ import annotations
 
@@ -11,11 +12,10 @@ import argparse
 import os
 import time
 import webbrowser
+from pathlib import Path
 
 from dotenv import load_dotenv
 
-# Load this backend's .env even when the script is launched from the repository root.
-from pathlib import Path
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
 from src.agent import Agent
@@ -23,14 +23,13 @@ from src.agent_action import ActionType, AgentAction
 from src.candidate_pipeline import CandidatePipeline
 from src.executor import ActionExecutor
 from src.local_player_bridge import LocalPlayerBridge
-from src.planner import Planner
-from src.live_youtube_adapter import LiveYouTubeAdapter
+from src.resilient_planner import build_resilient_planner
 from src.youtube_adapter import YouTubeAdapter
 from src.youtube_client import YouTubeClient
+from src.live_youtube_adapter import LiveYouTubeAdapter
 
 
-def print_event(event: dict) -> None:
-    """Print only the structured status emitted by the deterministic executor."""
+def print_agent_event(event: dict) -> None:
     outcome = "OK" if event.get("success") else "FAILED"
     value = f" ({event['value']})" if event.get("value") else ""
     print(
@@ -40,16 +39,24 @@ def print_event(event: dict) -> None:
     )
 
 
+def print_planner_event(event: dict[str, str]) -> None:
+    print(
+        f"[planner] {event.get('event', 'status')}: "
+        f"{event.get('provider', '?')} — {event.get('message', '')}",
+        flush=True,
+    )
+
+
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Run the live Doomscroller agent")
+    parser = argparse.ArgumentParser(description="Run Doomscroller with provider failover")
     parser.add_argument(
-        "--max-steps", type=int, default=8,
-        help="maximum number of high-level actions (default: 8)",
+        "--planner",
+        choices=("auto", "gemini", "groq", "openrouter", "local"),
+        default="auto",
+        help="auto tries configured free providers then local; default: auto",
     )
-    parser.add_argument(
-        "--port", type=int, default=8765,
-        help="local player port (default: 8765)",
-    )
+    parser.add_argument("--max-steps", type=int, default=8)
+    parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
     if not 1 <= args.max_steps <= 50:
         parser.error("--max-steps must be between 1 and 50")
@@ -60,11 +67,10 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = parse_args()
-    missing = [name for name in ("YOUTUBE_API_KEY", "OPENAI_API_KEY") if not os.getenv(name)]
-    if missing:
+    if not os.getenv("YOUTUBE_API_KEY"):
         print(
-            "Missing environment variable(s): " + ", ".join(missing)
-            + ". Add them to backend/.env before running the live agent."
+            "Missing YOUTUBE_API_KEY. Add it to backend/.env. "
+            "No OpenAI key is required."
         )
         return 2
 
@@ -83,11 +89,17 @@ def main() -> int:
         discovery = YouTubeAdapter(CandidatePipeline(YouTubeClient()))
         adapter = LiveYouTubeAdapter(discovery, bridge)
         agent = Agent(adapter)
-        executor = ActionExecutor(agent, event_sink=print_event)
-        planner = Planner()
+        executor = ActionExecutor(agent, event_sink=print_agent_event)
+        planner = build_resilient_planner(
+            args.planner,
+            on_event=print_planner_event,
+        )
 
         print(f"Starting supervised agent run for: {topic!r}")
-        print("The agent may cue videos; playback may require the browser's Play control.")
+        print("LLM order: Gemini -> Groq -> OpenRouter free -> local planner.")
+        print("A provider is skipped for this run after quota/auth/model errors.")
+        print("Playback may require clicking Play in the visible browser.")
+
         agent.run(
             planner,
             AgentAction(ActionType.SEARCH, topic),
@@ -99,7 +111,7 @@ def main() -> int:
             observation = agent.get_observation()
             print(f"Current player item: {observation.current_item_id}")
             print(f"Candidates in current observation: {len(observation.candidates)}")
-        print("The player server remains open. Press Ctrl+C to stop the session.")
+        print("Player server remains open. Press Ctrl+C to stop.")
         while True:
             time.sleep(1)
     except KeyboardInterrupt:
