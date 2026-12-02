@@ -166,8 +166,8 @@ explanations instead.
           +-------+-------+
           |               |
           v               v
-      YouTube/API    Instagram/API/
-                     permitted UI
+      YouTube APIs   Instagram public-search +
+      + IFrame        official public embeds
 ```
 
 ------------------------------------------------------------------------
@@ -624,196 +624,176 @@ Do not display private chain-of-thought.
 
 ------------------------------------------------------------------------
 
-# 16. Technology Roadmap
+# 16. Technology Roadmap and Current Completion
 
-## Phase 0 --- Feasibility
+Status markers: `[x]` implemented/verified, `[-]` partially implemented or needs validation, `[ ]` not implemented.
 
--   [x] Research Instagram official API capabilities
--   [x] Research YouTube official API capabilities
--   [x] Determine permitted navigation/automation options
--   [x] Determine authentication requirements
--   [x] Determine content-display/caching requirements
--   [x] Select first supported platform
--   [x] Document limitations
+## Phase 0 — Feasibility and platform boundaries
 
-## Phase 1 --- Foundations
+- [x] Review YouTube Data API and IFrame Player API capabilities.
+- [x] Establish that `videoDuration=short` is not authoritative Shorts classification.
+- [x] Review Instagram personal-account API constraints.
+- [x] Identify public indexed-web search as the initial Instagram discovery route.
+- [x] Identify Meta's tokenless oEmbed API as a way to display eligible public Instagram content.
+- [x] Rule out native personalized Instagram Reels-feed automation for this personal-account version.
+- [x] Record compliance boundaries: no scraping of logged-in feeds, credential collection, CAPTCHA bypass, anti-bot evasion, or access-control bypass.
 
--   [x] Python project structure
--   [x] Git repository
--   [x] Configuration management
--   [ ] Logging
--   [ ] Basic FastAPI backend
--   [ ] Basic frontend
--   [x] LLM API integration
--   [x] Structured agent actions
--   [x] Local API quota accounting
+## Phase 1 — Foundations
 
-## Phase 2 --- Agent Core
+- [x] Python backend structure and Git repository.
+- [x] Python 3.12 development environment and `.env` configuration.
+- [x] YouTube API client and local quota accounting.
+- [x] Structured agent actions and LLM planner integration.
+- [x] Free-tier provider fallback: Gemini → Groq → OpenRouter free → local planner.
+- [-] Logging and event reporting exist in parts of the backend; central configuration/observability remains.
+- [ ] FastAPI application/API surface.
+- [ ] Finished frontend/dashboard.
 
--   [x] Agent state machine
--   [x] Planner
--   [ ] Tool interface
--   [x] Session state
--   [x] Action validation
--   [ ] Error handling
--   [ ] Pause/resume/stop
+## Phase 2 — Agent core
 
-## Phase 3 --- Platform Integration
+- [x] Explicit finite-state agent and bounded planner/action loop.
+- [x] `PlatformAdapter` interface and deterministic `ActionExecutor`.
+- [x] In-memory `SessionState`, action history, searched topics, seen IDs, and discovered topics.
+- [x] Structured action validation and planner output validation.
+- [-] Error classification and recovery exist, but the latest unavailable-item planner filtering has three failing CI tests and must be fixed.
+- [ ] Durable session persistence and restart/resume from saved state.
+- [ ] Agent-level pause/resume controls and user-configurable stopping policies.
 
--   [x] Platform adapter interface
--   [x] Short-form candidate/filtering layer
--   [ ] First real platform adapter
--   [ ] Authorized authentication
--   [ ] Search/navigation
--   [ ] Content retrieval/display
--   [ ] Next-content navigation
--   [ ] Rate-limit handling
+## Phase 3 — Platform integrations
 
-## Phase 4 --- Vision / Content Understanding
+- [x] YouTube Data API discovery and metadata enrichment.
+- [x] YouTube short-form candidate heuristic and topic-relevance filtering.
+- [x] YouTube `LiveYouTubeAdapter` and local IFrame player bridge.
+- [-] Candidate-level recovery for YouTube player errors 100/101/150 is present in the latest GitHub commit; its new planner/session tests currently expose three failures.
+- [-] 9:16 YouTube player viewport exists; it does not turn landscape video into a Short or reproduce YouTube's native Shorts feed.
+- [ ] Complete post-recovery YouTube CI and real-browser validation.
+- [ ] Platform-neutral content candidate model (preserve existing YouTube compatibility).
+- [ ] Instagram public Reel discovery adapter using Brave Web Search API.
+- [ ] Instagram official Meta oEmbed display adapter.
+- [ ] Unified adapter selection and platform-specific capability reporting.
 
--   [ ] Caption/text extraction
--   [ ] Metadata extraction
--   [ ] Video frame sampling
--   [ ] Multimodal understanding
--   [ ] Topic classification
--   [ ] Relevance scoring
--   [ ] Duplicate detection
+## Phase 4 — Content observation and understanding
 
-## Phase 5 --- Agentic Exploration
+- [-] YouTube title, channel, duration, description, tags/category metadata and basic relevance signals.
+- [-] Instagram search-result title/snippet/URL metadata is planned; no Instagram implementation yet.
+- [ ] Consistent normalized observation schema across platforms.
+- [ ] Multimodal content understanding through a permitted, technically accessible media source.
+- [ ] Topic/entity extraction, relevance confidence, and explanation labels.
+- [ ] Clear separation between metadata-based inference and actual visual/audio observation.
 
--   [ ] Related-topic discovery
--   [ ] Exploration tree
--   [ ] Topic memory
--   [ ] Novelty mechanism
--   [ ] Search strategy
--   [ ] Exploration depth
--   [ ] Stop conditions
+## Phase 5 — Agentic topic exploration
 
-## Phase 6 --- Recommendation Layer
+- [x] `SEARCH`, `EXPLORE`, `OPEN`, `SCROLL`, `BACK`, `WAIT`, and `STOP` action vocabulary.
+- [x] Session-level searched-topic and discovered-topic tracking.
+- [-] Planner can choose related-topic exploration; quality and bounded exploration behavior need evaluation.
+- [ ] Explicit topic graph with parent/child provenance and exploration depth.
+- [ ] Novelty/diversity controls, exploration budget, and duplicate-rate controls.
+- [ ] User-adjustable relevance versus novelty balance.
 
--   [ ] Embeddings
--   [ ] Candidate retrieval
--   [ ] Ranking
--   [ ] User/session feedback
--   [ ] Behavioral signals
--   [ ] Ranking evaluation
--   [ ] Personalization
+## Phase 6 — Retrieval and ranking
 
-## Phase 7 --- Live UI
+- [-] Initial deterministic candidate filters and metadata relevance logic.
+- [ ] Shared candidate feature schema and embeddings where justified.
+- [ ] Platform-aware candidate retrieval and ranking.
+- [ ] Feedback signals and ranking evaluation.
+- [ ] Personalization only with clear user consent and useful data.
 
--   [ ] Live browser/content view
--   [ ] Agent activity panel
--   [ ] Current topic
--   [ ] Exploration graph
--   [ ] Pause/resume
--   [ ] Stop
--   [ ] Session statistics
--   [ ] Error/status notifications
+## Phase 7 — Live user interface
 
-## Phase 8 --- Memory
+- [x] Basic local YouTube player page and browser-to-agent command bridge.
+- [x] Agent execution events printed through an event sink.
+- [-] Manual player playback/pause/stop controls exist; they are not yet a unified agent session dashboard.
+- [ ] Topic input, platform selection, Start/Pause/Resume/Stop and Change Topic dashboard.
+- [ ] Candidate queue, current-item details, agent activity timeline and error surface.
+- [ ] Exploration graph, history and session statistics.
+- [ ] Instagram Reel embed view with original-post link and graceful unavailable states.
 
--   [ ] Session database
--   [ ] Content history
--   [ ] Topic history
--   [ ] Vector store
--   [ ] Optional long-term preferences
+## Phase 8 — Memory and persistence
 
-## Phase 9 --- Evaluation
+- [x] Deterministic in-memory session memory.
+- [ ] Database-backed session and action history.
+- [ ] Persisted candidate and topic provenance, with platform-aware identifiers.
+- [ ] Optional semantic/vector memory after basic persistence is reliable.
+- [ ] User-controlled retention, export and deletion.
 
-Measure:
+## Phase 9 — Evaluation and reliability
 
--   Topic relevance
--   Novelty
--   Duplicate rate
--   Exploration quality
--   Session length
--   User satisfaction
--   Latency
--   API usage
--   Cost per session
--   Failure rate
+- [x] Offline unit tests for the agent, planner, adapters, quota and provider fallback.
+- [-] Latest GitHub CI is red: 111 tests ran, with three failures in unavailable-item filtering.
+- [ ] Green full backend suite on the latest commit.
+- [ ] Real YouTube browser validation after the recovery fix.
+- [ ] Instagram discovery and oEmbed smoke tests using eligible public posts.
+- [ ] Evaluation for relevance, novelty, duplicates, exploration quality, latency, quotas, failures and user satisfaction.
 
-Create test sessions for:
+## Phase 10 — Production readiness
 
-``` text
-JDM
-anime
-football
-music
-fashion
-memes
-technology
-```
-
-## Phase 10 --- Production
-
--   [ ] Authentication
--   [ ] Secure credential handling
--   [ ] Deployment
--   [ ] Observability
--   [ ] Rate limiting
--   [ ] Cost controls
--   [ ] Platform compliance review
--   [ ] Failure recovery
--   [ ] Privacy review
--   [ ] Documentation
+- [ ] Secure deployment configuration and secret management.
+- [ ] Authentication for Doomscroller users (separate from platform login where not needed).
+- [ ] Observability, structured logs, health checks and graceful shutdown.
+- [ ] Request budgets, rate-limit handling, retries and circuit breakers.
+- [ ] Privacy/data-retention review and platform-specific compliance review.
+- [ ] Installation instructions, operating documentation and support diagnostics.
 
 ------------------------------------------------------------------------
 
-# 17. Suggested Repository Structure
+# 17. Repository Layout: Existing Code and Future Direction
 
-``` text
-ai-doomscroller/
-│
-├── README.md
-├── progress.md
-├── .env.example
-├── requirements.txt
-│
-├── backend/
-│   ├── main.py
-│   │
-│   ├── agent/
-│   │   ├── manager.py
-│   │   ├── planner.py
-│   │   ├── state.py
-│   │   └── actions.py
-│   │
-│   ├── platforms/
-│   │   ├── base.py
-│   │   ├── youtube.py
-│   │   └── instagram.py
-│   │
-│   ├── vision/
-│   │   ├── observer.py
-│   │   └── analyzer.py
-│   │
-│   ├── memory/
-│   │   ├── session.py
-│   │   └── vector_store.py
-│   │
-│   ├── ranking/
-│   │   ├── features.py
-│   │   ├── candidates.py
-│   │   └── ranker.py
-│   │
-│   └── tools/
-│       ├── search.py
-│       └── navigation.py
-│
-├── frontend/
-│   └── ...
-│
-├── tests/
-│   ├── agent/
-│   ├── platforms/
-│   └── ranking/
-│
-└── docs/
-    ├── architecture.md
-    ├── platform-research.md
-    └── decisions.md
+The earlier architecture diagram is a **target concept**, not a description of the current file tree. The live repository is a flat Python package under `backend/src`; preserve that architecture while the next features are small. Do not perform a broad folder migration just to match this sketch.
+
+## Existing implementation areas (verified in the latest inspected source)
+
+```text
+backend/
+├── run_live_agent.py
+├── player/
+│   └── index.html
+├── src/
+│   ├── agent.py
+│   ├── agent_action.py
+│   ├── agent_state.py
+│   ├── executor.py
+│   ├── observation.py
+│   ├── planner.py
+│   ├── local_planner.py
+│   ├── resilient_planner.py
+│   ├── provider_clients.py
+│   ├── platform_adapter.py
+│   ├── models.py
+│   ├── session_state.py
+│   ├── youtube_client.py
+│   ├── youtube_adapter.py
+│   ├── live_youtube_adapter.py
+│   ├── candidate_pipeline.py
+│   ├── candidate_builder.py
+│   ├── candidate_store.py
+│   ├── short_detector.py
+│   ├── topic_relevance.py
+│   ├── quota.py
+│   └── local_player_bridge.py
+└── tests/
+    ├── test_agent.py
+    ├── test_executor.py
+    ├── test_planner.py
+    ├── test_session_state.py
+    ├── test_live_youtube_adapter.py
+    └── ...
 ```
+
+## Likely additions for the Instagram Explorer (proposed, not implemented)
+
+```text
+backend/src/
+├── brave_search_client.py
+├── instagram_candidate_pipeline.py
+├── instagram_oembed_client.py
+├── instagram_explorer_adapter.py
+└── local_explorer_bridge.py
+backend/explorer/
+└── index.html
+backend/run_instagram_explorer.py
+```
+
+Before adding these files, first introduce a compatible platform-neutral content model. The current `PlatformAdapter` and `Agent` are typed around `VideoCandidate` and fields such as `video_id`, `channel` and `duration_seconds`. Instagram candidates need a canonical URL/shortcode and platform identifier. Preserve the existing YouTube code and tests while generalizing this contract.
 
 ------------------------------------------------------------------------
 
@@ -872,496 +852,320 @@ The final product should feel like:
 
 ------------------------------------------------------------------------
 
-# 20. Immediate Next Task
-
-Platform feasibility research established YouTube as the first integration target.
-The deterministic candidate/data layer, agent state machine, session state,
-and LLM planner integration are implemented and tested.
-
-Next focus:
+# 20. Current Repository Checkpoint — 2026-12-03
 
-### Platform Adapter / Execution Boundary
+## Repository state
 
-Build the next deterministic layer between the planner and the real platform:
+- Repository: `VivekA28/ai-doomscroller`
+- Latest inspected `main` commit: `a1fa4fba2bef14629b40582102478c17dd489d95`
+- Latest commit: candidate-level YouTube playback recovery and unavailable-item session handling.
+- This progress file is a local working document. The repository was inspected read-only; this update does not modify GitHub.
 
-1. Keep all platform-specific operations behind `PlatformAdapter`.
-2. Define the execution contract for `SEARCH`, `OPEN`, `SCROLL`, `BACK`, `WAIT`,
-   `EXPLORE`, and `STOP`.
-3. Connect the existing YouTube candidate/content layer to the adapter cleanly.
-4. Add deterministic handling for unsupported operations instead of allowing
-   the planner to issue arbitrary platform commands.
-5. Add error, rate-limit, and authentication-required handling at the adapter
-   boundary.
-6. Test the adapter independently before introducing live UI/browser control.
+## Existing capabilities confirmed in source
 
-The goal of this step is to make the planner capable of producing validated
-high-level actions while the adapter remains the only layer allowed to perform
-platform operations.
+### Agent and planner
 
-------------------------------------------------------------------------
+- `Agent` runs a bounded, explicit state-machine loop.
+- `AgentAction` defines `SEARCH`, `SCROLL`, `OPEN`, `BACK`, `EXPLORE`, `WAIT` and `STOP`.
+- `ActionExecutor` validates actions and produces structured execution outcomes/events.
+- `Planner` accepts structured output and validates action/value constraints.
+- `ResilientPlanner` attempts Gemini → Groq → OpenRouter free → local planner, when configured. OpenAI is deliberately not included in automatic fallback.
+- `SessionState` stores the session goal, current topic, seen item IDs, unavailable item IDs, searches, discovered topics and recent action history.
 
-# Current Status
+### YouTube discovery and viewing
 
-**Project:** AI Doomscroller
+- `YouTubeClient` searches public videos and fetches metadata through YouTube Data API v3.
+- `CandidatePipeline` builds, filters and deduplicates candidates.
+- `search_shorts()` uses the API's short-duration bucket and an embeddable filter; the API's `videoDuration=short` filter is **not proof** that a result is a Short.
+- `short_detector.py` supplies a duration/date heuristic. The API data currently used does not reveal aspect ratio, so candidates must not be labelled as confirmed Shorts solely from this heuristic.
+- `topic_relevance.py` contains a deterministic automotive profile; unsupported topic profiles currently do not receive equally strong domain-specific filtering.
+- `LiveYouTubeAdapter` connects discovered candidates to the official YouTube IFrame Player API through `LocalPlayerBridge`.
+- `backend/player/index.html` now presents the player in a responsive 9:16 viewport. This changes the frame, not the source video; landscape videos remain landscape.
+- The IFrame player is a single-video embed. Doomscroller scrolls its own discovered candidate queue; it does not control YouTube's personalized/native Shorts feed.
 
-**Status:** Foundations complete / first platform integration in progress
+### Latest candidate-level playback recovery code
 
-**Current goal:** Build a real autonomous short-form-content
-doomscrolling agent with a live view of its actions.
+The latest GitHub commit includes:
 
-**Latest checkpoint:** 35/35 offline tests passing after hardening Agent/Planner session integration and graceful PlannerError handling.
+- `LiveYouTubeAdapter` recognizes explicit YouTube player errors 100, 101 and 150 as item-level unavailability, records the affected IDs and tries the next candidate.
+- Bridge timeouts and other infrastructure failures are still meant to propagate rather than being silently treated as unavailable videos.
+- `SessionState` stores unavailable IDs separately from successfully viewed IDs.
+- `Agent` syncs the adapter's unavailable IDs into session memory and records the item actually opened if the adapter falls forward.
+- Tests were added in `test_live_youtube_adapter_recovery.py` and `test_unavailable_session_items.py`.
 
-## Completed so far
+## Validation status — important red CI checkpoint
 
-### Project setup
+An earlier user-reported local run completed **98 tests successfully** after the Shorts detector import/helper fix. That result is useful historical evidence, but it must not be presented as validation of every later commit.
 
-- Git repository initialized.
-- Python environment created with Python 3.12.6.
-- `.env` configuration added for local secrets.
-- `python-dotenv` and `requests` installed.
-- API credentials are kept out of source control.
+The latest inspected GitHub Actions push workflow for commit `a1fa4fba` is **FAILED**:
 
-### Platform feasibility
+- Workflow run: `46957702123` (Backend tests, run 13)
+- Test job: `unit-tests`
+- Total: 111 tests run
+- Failures: 3; the other 108 tests passed
 
-- **YouTube selected as the first platform integration.**
-- YouTube Data API v3 is usable for the initial content-discovery layer.
-- `search.list` can search public video content by keyword.
-- `videos.list` can retrieve detailed metadata including duration.
-- There is no direct API field that simply identifies every result as a
-  YouTube Short, so short-form detection will be implemented as a
-  candidate/filtering layer rather than assuming `videoDuration=short`
-  means Shorts.
-- API quota must be treated as a design constraint; search requests are
-  substantially more expensive than metadata requests, so unnecessary
-  repeated searches should be avoided.
-- Instagram remains a future adapter. Its official interfaces do not
-  provide the unrestricted ordinary personalized Reels feed/navigation
-  needed for the full original concept, so we will not build an
-  unauthorized scraper or bypass platform restrictions.
+The three failures are all in `backend/tests/test_unavailable_session_items.py`:
 
-### YouTube client
+1. `test_local_planner_stops_when_all_candidates_are_unavailable`
+2. `test_planner_filters_seen_and_unavailable_candidates`
+3. `test_planner_rejects_explicit_open_of_unavailable_candidate`
 
-Implemented:
+### Root cause found by source/log inspection
 
-``` text
-backend/
-├── .env
-├── .venv/
-├── requirements.txt
-├── src/
-│   ├── __init__.py
-│   └── youtube_client.py
-└── test_youtube.py
-```
+`SessionState.is_item_excluded(item_id)` already returns true for both seen and unavailable items. `Agent.execute()` also uses it to block an explicit `OPEN` of excluded IDs. However:
 
-`YouTubeClient` currently supports:
+- `LocalPlanner.decide()` still filters candidates with `session.has_seen_item()` only.
+- `Planner._build_input()` still removes only seen candidates.
+- `Planner._parse_action()` still rejects an already-seen target but does not reject an unavailable target.
 
-- Keyword video search.
-- Pagination through YouTube `pageToken`.
-- Batch metadata lookup for video IDs.
-- API error handling.
+As a result, the planners can still select an item that the live adapter has already rejected. The agent then blocks the action, or the local planner tries to open a candidate despite all remaining candidates being unavailable. This is the immediate bug to fix before adding Instagram.
 
-### API integration test
+## 21. Immediate Next Steps — Work in This Order
 
-The end-to-end YouTube API test is working with the query `JDM`.
-The test successfully returned 5 videos and then fetched their detailed
-metadata. Observed durations included:
+### P0 — Restore a green backend suite
 
-``` text
-PT15S
-PT17S
-PT1M
-PT2M55S
-PT18S
-```
+In the local working tree, make the smallest compatible change:
 
-This confirms that the local environment, API key loading, YouTube search,
-and metadata retrieval are functioning end-to-end.
+1. In `backend/src/local_planner.py`, filter candidate IDs using `session.is_item_excluded(item_id)` instead of only `has_seen_item()`.
+2. In `backend/src/planner.py`, use `session.is_item_excluded(candidate_id)` in `_build_input()`.
+3. In `backend/src/planner.py`, reject an `OPEN` target when `session.is_item_excluded(value)` is true, with an error message that covers seen **or unavailable** items.
+4. Preserve `has_seen_item()` for places that specifically mean successfully watched; do not change its meaning.
+5. Run the existing unavailable-item tests and the entire backend test suite.
 
-## Immediate next task
-
-The **Shorts candidate/filtering layer, quota layer, deterministic agent-control foundation, session state, and LLM planner integration are implemented and tested**.
-
-Next work should continue from the **platform adapter / execution boundary**. The current YouTube adapter exposes the platform interface and candidate/content operations, but full scrolling/navigation execution is not implemented yet.
-
-
-### Latest Agent/Planner hardening checkpoint
-
-Implemented and tested:
-
-- `STOP` can be executed from `IDLE` without an existing `SessionState`.
-- Session action recording is guarded when no session exists.
-- Successful `OPEN` operations record the item as seen even when the platform adapter returns no metadata (`None`).
-- `Agent.run()` handles `PlannerError` explicitly, transitions to `ERROR`, and terminates the run cleanly instead of propagating the planner error unhandled.
-- `test_planner.py` can be executed directly from the `backend` directory without a `src` import-path failure.
-- Planner session integration has explicit tests for filtering seen candidates, including the session snapshot, and rejecting already-seen `OPEN` targets.
-
-Validation:
-
-``` text
-python3 tests/test_planner.py
-Ran 11 tests
-OK
-
-python3 -m unittest discover -s . -p 'test_*.py' -v
-Ran 35 tests
-OK
-```
-
-The full offline suite currently passes **35/35 tests**.
-
-### Completed: Short-form candidate layer
-
-Implemented:
-
-- `src/models.py`
-  - `CandidateSignals`
-  - `VideoCandidate`
-- `src/short_detector.py`
-  - Deterministic ISO-8601 YouTube duration parser
-  - `duration_score`
-  - `text_score`
-  - `detect_signals`
-- `src/candidate_builder.py`
-  - Converts YouTube metadata into `VideoCandidate`
-- `src/candidate_store.py`
-  - Session-level canonical `video_id` deduplication
-- `src/candidate_pipeline.py`
-  - Search → metadata enrichment → candidate construction → deduplication
-  - Returns only newly discovered candidates
-
-### Detector design
-
-Signals remain independent:
-
-``` text
-duration_score
-text_score
-visual_score = None
-```
-
-Duration is treated as evidence, not authoritative Shorts classification.
-Visual evidence will be added later.
-
-### Validation completed
-
-- Duration parser tested successfully.
-- Candidate builder tested against real YouTube results.
-- Detector tested across 10 real YouTube results.
-- Candidate store deduplication tested successfully.
-- Cross-search pipeline test:
-  - First search: 5 new candidates
-  - Second search: 3 new candidates
-  - Total unique candidates: 8
-
-The candidate/filtering layer is now implemented and tested.
-
-### Agent loop + session state
-
-Implemented and tested:
-
-- `src/agent.py` provides a bounded planner → action → observation loop.
-- The end-to-end offline agent tests use scripted/mocked planners, so the suite does not require an OpenAI API key.
-- `src/session_state.py` provides deterministic per-session memory for the goal, current topic, seen item IDs, searched topics, discovered topics, and action history.
-- Session state has focused mutation/query methods and a JSON-safe `to_dict()` snapshot for planner/UI use.
-- Search and discovered-topic deduplication are case-insensitive.
-- The agent records executed actions and session items.
-- The agent rejects reopening an item that has already been viewed in the current session.
-- The planner receives a read-only session snapshot and filters already-seen candidates before presenting them to the LLM.
-- The planner also rejects an `OPEN` action targeting an already-seen item as a second deterministic validation boundary.
-
-Session state is now integrated with the agent and planner. The LLM can consume session context but does not directly mutate session memory.
-
-### LLM Planner
-
-Implemented:
-
-- `src/planner.py` now provides the LLM-backed `Planner` using the OpenAI Responses API.
-- The planner keeps the existing `Planner.decide(observation) -> AgentAction` contract.
-- LLM output is constrained to the existing `ActionType` values and `{action, value}` schema.
-- `OPEN` targets are validated against the current observation candidate list.
-- Actions that require values (`SEARCH`, `EXPLORE`, `OPEN`) and actions that must not have values (`SCROLL`, `BACK`, `WAIT`, `STOP`) are validated before returning.
-- Non-`observe` states stop without making an LLM call.
-- The LLM client is dependency-injected, allowing completely offline planner tests.
-- The default model can be configured with `DOOMSCROLLER_PLANNER_MODEL`; the current default is `gpt-5.6-luna`.
-- The planner does not receive or execute arbitrary browser commands.
-
-### Planner validation
-
-- `test_planner.py` covers valid actions, malformed JSON, unknown actions, invalid targets, invalid values, controlled planner input, non-observe behavior, session snapshots, filtering of seen candidates, and rejection of reopening seen items.
-- The planner remains dependency-injected for completely offline tests.
-
-### Agent core foundation
-
-Implemented and independently tested:
-
-- `src/agent_state.py`
-  - Explicit agent state enum covering search, observation, decision, navigation, errors, rate limiting, pause/stop, and session completion.
-- `src/agent.py`
-  - Deterministic state-transition validation.
-  - `execute()` validates high-level actions before changing state.
-  - Invalid transitions are rejected with `InvalidTransitionError`.
-- `src/agent_action.py`
-  - Structured `ActionType` enum and `AgentAction` dataclass.
-  - Actions currently include search, scroll, open, back, explore, wait, and stop.
-- `src/platform_adapter.py`
-  - Abstract platform interface for search, scroll, open, back, and wait.
-
-### Quota management
-
-Implemented and tested:
-
-- `src/quota.py`
-  - Local YouTube quota budget tracker.
-  - Tracks estimated costs for `search.list` and `videos.list`.
-  - Exposes remaining budget and status.
-  - Raises `QuotaExceededError` when the local budget would be exceeded.
-- `YouTubeClient` now accounts for quota usage for search and metadata calls.
-- `CandidatePipeline.quota_status()` exposes current quota state to the future agent.
-
-This is a local safety/accounting layer, not Google's authoritative quota state.
-
-### Current data flow
-
-``` text
-keyword
-   ↓
-YouTube search
-   ↓
-video_id deduplication
-   ↓
-metadata enrichment
-   ↓
-short-form candidate signals
-   ↓
-VideoCandidate
-   ↓
-new-candidate pipeline
-   ↓
-future ranking / agent decision
-```
-
-The bounded agent loop and planner integration now exist and are tested,
-but the project is **not yet a real live doomscrolling agent**. The remaining
-core work is to connect the deterministic control loop to an authorized platform
-execution layer and eventually expose that activity through the live UI.
-
-
-## Important design decision
-
-Do not equate `duration < 60 seconds` with an authoritative YouTube
-Shorts classification. It is an initial short-form candidate heuristic.
-The later platform/content layer can add stronger signals where available.
-
-**Do not:** Start with a fake feed, generic chatbot, uncontrolled scraper,
-or LLM-controlled arbitrary browser commands. The LLM/decision layer now
-exists behind structured action validation, but platform execution must still
-remain behind the deterministic adapter/tool boundary.
-
-------------------------------------------------------------------------
-
-# 21. Execution Boundary Implementation (Branch: `feat/execution-boundary`)
-
-This section records the deterministic execution-boundary checkpoint.
-
-## Added
-
-- `backend/src/executor.py`
-  - `ActionExecutor` validates known `AgentAction` values before execution.
-  - Returns a structured `ExecutionResult` for success or handled failure.
-  - Normalizes unsupported operations, local quota exhaustion, YouTube API
-    authentication failures, rate-limit failures, and generic API errors.
-  - Supports an event sink for concise activity/status events that can later
-    be consumed by a UI.
-  - Does not execute arbitrary LLM-generated commands.
-- `Agent.run()` uses the deterministic executor by default. An executor may
-  be injected when an event sink or custom execution wrapper is needed.
-- `PlatformAdapter` owns the shared `UnsupportedOperationError`.
-- `YouTubeClient` distinguishes authentication failures and recognized quota
-  or rate-limit responses from generic API errors.
-- Agent state-transition rules support expected error, authentication-required,
-  and rate-limited outcomes.
-
-## Tests and CI
-
-- Added `backend/tests/test_executor.py` for action validation, structured
-  results/events, unsupported operations, quota exhaustion, authentication
-  failures, and the integrated bounded agent loop.
-- Added `backend/tests/test_youtube_client_errors.py` for typed API-error
-  classification.
-- Added `.github/workflows/backend-tests.yml` for offline Python 3.12 tests.
-
-## Validation recorded at that checkpoint
-
-GitHub Actions verified the offline backend suite: **46 tests passed**.
-
-Run locally from `backend/`:
+Run from `backend/`:
 
 ```bash
+python -m unittest discover -s tests -p 'test_unavailable_session_items.py' -v
 python -m unittest discover -s . -p 'test_*.py' -v
 ```
 
-------------------------------------------------------------------------
+Expected outcome: all 111 tests pass. Do not mark this complete until the user runs the tests or a new GitHub Actions result confirms it.
 
-# 22. Free-Tier Planner and Shorts-Focused Discovery (GitHub `main`)
+### P1 — Re-test real YouTube playback recovery
 
-Latest GitHub checkpoint inspected: `e65b729f544a444fb0c198cc66ee9033c5794ab0`.
+After the offline suite is green:
 
-## Provider fallback
+1. Run the live agent using the existing runner.
+2. Verify a candidate returning error 100/101/150 is skipped and the next eligible candidate is opened.
+3. Verify session memory marks the rejected ID unavailable and the actual opened ID as seen.
+4. Verify a bridge timeout/browser disconnect still surfaces as an infrastructure error.
+5. Re-test the 9:16 player in Firefox and confirm no claim is made that it is the native Shorts feed.
+6. Separately address the previously observed `BrokenPipeError` in `LocalPlayerBridge` response writing if it still occurs; the latest `a1fa4` commit did not modify `local_player_bridge.py`, so the old issue should not be assumed fixed.
 
-Implemented:
+### P2 — Stabilize the shared content contract
 
-- Gemini → Groq → OpenRouter free → local planner fallback.
-- Provider-specific quota/auth/model errors can disable a provider for the
-  remainder of the current process run.
-- Transient errors can fall through for the current decision without
-  permanently disabling the provider.
-- OpenAI is not included in automatic mode, avoiding accidental paid API use.
-- `backend/run_live_agent.py` loads `backend/.env` relative to its own path.
+Before Instagram code is added, generalize candidate data without breaking YouTube. A future normalized object should carry at least:
 
-## Shorts-focused discovery and relevance
+- `platform` (for example `youtube` or `instagram`)
+- `content_id` (platform-scoped stable ID; shortcode for Instagram)
+- `canonical_url`
+- `title`/display label and creator name when available
+- `description`/caption or search snippet when available
+- `media_type` (for example `short_video` or `reel`, where known)
+- `duration_seconds` when known
+- `thumbnail_url` only when legitimately supplied and permitted
+- `discovery_query`/provenance and source metadata
 
-Implemented:
+Keep a compatibility path for existing YouTube `VideoCandidate.video_id` callers. Do not rename every existing module in a single refactor.
 
-- `YouTubeClient.search_shorts()` applies the documented under-four-minute
-  search filter, embeddable filter, and supported topic/category query hints.
-- `topic_relevance.py` provides deterministic automotive query profiling and
-  metadata relevance filtering, including toy/children-content exclusions.
-- `CandidatePipeline` uses Shorts-focused search by default and records a
-  `last_search_report`.
-- `check_shorts_search.py` audits candidate metadata without opening videos.
+### P3 — Implement Instagram public discovery
 
-Important limitation: `videoDuration=short` means under four minutes; it does
-not prove that a result is a Short. The audit's `REVIEW` label means a result is
-worth checking, not confirmed Shorts. The Data API response used here does not
-provide the source video's aspect ratio.
+For the selected account type (**personal**) and goal (**explorer**):
 
-## User-verified discovery audit
+- Do not connect to the user's personal Instagram account.
+- Do not ask for an Instagram password, scrape a logged-in session, or automate the native Reels feed.
+- Use Brave Web Search API to search indexed public web results with focused queries such as `site:instagram.com/reel/ "JDM cars"`.
+- Validate that results are canonical Instagram Reel URLs, normalize shortcodes, deduplicate, and retain the search query/source as provenance.
+- Treat result titles and snippets as imperfect discovery metadata, not as verified captions or proof of visual contents.
+- Add bounded pagination/request budgets, timeout handling, and clear "no indexed results"/"search provider unavailable" states.
 
-The user ran:
+### P4 — Implement official Instagram display
 
-```bash
-python check_shorts_search.py "Cars" --limit 10
-```
+- Use Meta's current tokenless oEmbed API for eligible public Instagram posts/Reels.
+- Request an embed only when the user/agent selects an item, rather than for every search result.
+- Render Meta's returned embed as the viewing surface and provide an "Open on Instagram" link.
+- Handle private, deleted, unavailable, or non-embeddable posts without crashing the agent.
+- Respect the currently documented tokenless limit of 1,000 requests per endpoint per hour; add local caching only after checking the applicable Meta terms and caching rules.
+- Never parse the embed HTML to extract the video, bypass the embed, or infer that the iframe's internal video is readable by our page's JavaScript.
 
-The reported result was 10 search IDs, 10 metadata records, and 10/10 review
-candidates. This is a successful audit for the supplied `Cars` query, not proof
-that all ten are confirmed vertical Shorts.
+### P5 — Build the Instagram Explorer adapter and UI
 
-------------------------------------------------------------------------
+- Reuse the agent/planner/executor/session architecture.
+- `SEARCH` discovers public indexed Reel links.
+- `OPEN` displays a selected eligible Reel embed.
+- `SCROLL` advances through Doomscroller's own discovered candidate queue, not Instagram's own personalized feed.
+- `BACK` restores the previous selected candidate where possible.
+- `EXPLORE` searches a related topic.
+- Show concise agent activity events, current topic, current Reel, discovered topics and session history.
+- Add an explicit platform mode selector; keep the YouTube path independent.
 
-# 23. Local Backend Validation and Live Playback Failure
+### P6 — Resolve the observation boundary honestly
 
-## User-verified offline tests
+The official Instagram embed is a display surface, not a documented API for reading the Reel's underlying video/audio. Browser same-origin protections also mean the host page should not assume it can inspect the embed's internal player DOM or frames.
 
-On 2026-12-03, the user ran the complete backend test command:
+The first Instagram Explorer should therefore describe its decisions as **metadata/search-result relevance**, not visual understanding. A future multimodal observer needs a separately approved, technically accessible media source and its own compliance review. Do not silently download/extract Instagram videos to fill this gap.
 
-```bash
-python -m unittest discover -s . -p 'test_*.py' -v
-```
+### P7 — Product UI, persistence and evaluation
 
-The reported result was **98 tests passed, 0 failures, 0 errors**.
+Once both platform paths are stable:
 
-## Live test observation
-
-The user launched:
-
-```bash
-python run_live_agent.py --planner auto --max-steps 8
-```
-
-with topic `baddie`.
-
-Observed:
-
-- Search completed and the observation contained 10 candidates.
-- Gemini returned HTTP 503 (`UNAVAILABLE`); the fallback correctly selected
-  Groq.
-- The first `OPEN` attempt failed with YouTube player error 150 because the
-  owner does not allow embedded playback.
-- The executor treated the player error as a generic execution failure, moving
-  the agent to `ERROR` and ending the run.
-- A `BrokenPipeError` was also logged after the browser closed an HTTP
-  long-poll response. This is a separate client-disconnect condition, not the
-  cause of the YouTube player error.
-
-This confirms that provider failover works, while candidate-level playback
-recovery is still needed.
+- Add a dashboard for topic, platform, session limits, Start/Pause/Resume/Stop and Change Topic.
+- Persist sessions and action history in a small database before adding a vector store.
+- Build an exploration graph with parent topic, related topic, reason label and discovery provenance.
+- Add user feedback (relevant/not relevant/skip) and measure relevance, novelty, duplicate rate, latency, API requests, failure rate and cost.
+- Add health checks, secure configuration, retention controls and setup documentation.
 
 ------------------------------------------------------------------------
 
-# 24. Prepared: Candidate-Level Playback Recovery and 9:16 Player Surface
+# 22. Instagram Platform Decision — Personal Account / Explorer Mode
 
-This update is prepared for local application; it has **not** been pushed to
-GitHub and should not be marked complete until applied and tested in the user's
-working tree.
+**Selected configuration:** Personal Instagram account; Explorer goal.
 
-## Candidate-level recovery
+The implementation is an **Instagram Public Reel Topic Explorer**, not a personal-account integration and not a clone of the Instagram app.
 
-Prepared changes:
+## Feasible first-version capabilities
 
-- `LiveYouTubeAdapter` recognizes only explicit YouTube player errors 100,
-  101, and 150 as candidate-level unavailability.
-- Those IDs are stored as unavailable and skipped in future navigation.
-- Bridge timeouts and browser disconnects remain infrastructure errors and are
-  not silently treated as bad videos.
-- If an item selected by the planner is unavailable, the adapter tries the
-  next candidate and returns the ID of the item actually opened.
-- `SessionState` stores unavailable IDs separately from successfully viewed
-  IDs. Both are excluded from future planner selection.
-- `Agent` records the actual opened item rather than the originally selected
-  ID when the adapter falls forward to another candidate.
-- `LocalPlayerBridge` catches browser-side broken-pipe/reset/abort errors while
-  writing HTTP responses, logging them at debug level instead of printing a
-  request-thread traceback.
+1. User enters a topic (for example `JDM cars`).
+2. Search provider finds publicly indexed Instagram Reel pages.
+3. Doomscroller validates, normalizes, deduplicates and ranks candidate links using available metadata.
+4. Planner chooses a candidate or proposes a related topic.
+5. Meta oEmbed displays an eligible public Reel when selected.
+6. User can open the original Reel on Instagram.
+7. Session memory prevents repeated candidates and records the exploration path.
 
-## Vertical player surface
+## Explicit non-goals for this mode
 
-Prepared `backend/player/index.html` changes:
+- Accessing the user's personal/private Instagram data.
+- Retrieving the user's personalized Reels recommendation feed.
+- Automating scrolling or interaction inside the logged-in Instagram app/site.
+- Extracting video/audio from an embedded Reel or bypassing embed restrictions.
+- Claiming visual/audio understanding when only a search snippet and title are available.
 
-- Player viewport uses `aspect-ratio: 9 / 16` with responsive sizing.
-- Official YouTube IFrame Player API and standard controls remain in use.
-- No CSS crop or player overlay is used to hide YouTube controls/branding.
-- Landscape videos remain landscape content inside the vertical viewport;
-  the frame does not convert them into Shorts.
-- The page continues to state that it is not YouTube's native Shorts feed.
+## API and discovery references checked on 2026-12-03
 
-## Google account authentication decision
+- Meta oEmbed Post reference: https://developers.facebook.com/docs/graph-api/reference/oembed-post — Meta documents that the access-token requirement was lifted from Meta oEmbed APIs on June 15, 2026, including Instagram oEmbed, with tokenless access limited to 1,000 requests per endpoint per hour.
+- Meta Instagram API account reference: https://developers.facebook.com/docs/instagram-platform/instagram-graph-api/reference/ig-user/ — the documented Instagram User/API account is a professional Business or Creator account; it is not the personal-account feed API needed for this project.
+- Meta Content Library overview: https://developers.facebook.com/documentation/meta-content-library/content-library-api/overview — includes a limited subset of public personal Instagram content in a controlled research environment; data downloading is not permitted. This is not the planned consumer-app dependency.
+- Brave Search API: https://api-dashboard.search.brave.com/documentation/services/web-search — documents web search, API-key authentication, and the `site:` search operator. This is the proposed public discovery source, subject to plan limits and live testing.
 
-No Google OAuth flow is included in this prepared update.
+------------------------------------------------------------------------
 
-- Public YouTube search and public video metadata continue to use the API key.
-- OAuth is appropriate only when Doomscroller implements a feature that needs
-  the user's private/account-specific YouTube data and requests the minimum
-  scope needed for that feature.
-- OAuth tokens do not automatically sign the embedded IFrame player into the
-  user's YouTube browser session.
-- The current YouTube IFrame Player API controls individual embedded videos;
-  it does not provide a personalized Shorts feed or native feed scrolling.
-- Do not collect a Google password or store login credentials. Any future
-  account authorization must use Google's official OAuth consent flow, store
-  tokens securely, and support revocation.
+# 23. What the Complete Project Should Look Like
 
-## Prepared validation
+The finished product should feel like **a user gives Doomscroller a topic, and the agent independently explores a permitted collection of short-form content while the user can watch and control the session**.
 
-- 13 new targeted tests were added for unavailable-item memory, planner
-  filtering, adapter fallback, current-item correctness, and failure boundaries.
-- In an isolated test harness with stubbed project dependencies, these 13 new
-  tests plus 10 compatibility checks for the existing live-adapter behavior
-  passed (**23 tests total**).
-- Python compilation of the prepared backend source and test files succeeded.
-- The complete repository suite and a real browser/YouTube playback session
-  have **not** yet been run against these prepared files.
+## 23.1 User-facing experience
 
-## Next validation after local application
+A finished dashboard should contain:
 
-From `backend/`:
+- **Session setup:** topic/keyword, platform (YouTube or Instagram Explorer), exploration intensity, maximum duration, and candidate/request budget.
+- **Live content surface:** the selected YouTube player or eligible Instagram Reel embed, with a clear link to the original content.
+- **Agent activity timeline:** search, candidate found, candidate skipped, item opened, related topic discovered, rate limit, error and recovery events. Show concise status/reason labels, never private chain-of-thought.
+- **Exploration map:** topic graph showing the original query, discovered branches, which content introduced each branch, and which topics were explored.
+- **Candidate queue:** title/creator/source, relevance confidence, seen/unavailable status and why it was selected or skipped.
+- **Controls:** Start, Pause, Resume, Stop, Skip, Back, Change Topic and user override of the next candidate.
+- **Session summary:** duration, candidates discovered/opened/skipped, related topics, duplicates avoided, provider usage and errors.
 
-```bash
-python -m unittest discover -s . -p 'test_*.py' -v
-python run_live_agent.py --planner auto --max-steps 8
+## 23.2 Internal architecture
+
+```text
+                         Web Dashboard
+                               |
+                         Session API/UI
+                               |
+                         Agent Manager
+                               |
+              +----------------+----------------+
+              |                |                |
+           Planner          Observer          Memory
+              |                |                |
+              +----------------+----------------+
+                               |
+                        Action Executor
+                               |
+                   Platform-neutral content model
+                               |
+                  +------------+------------+
+                  |                         |
+            YouTube path              Instagram Explorer
+                  |                         |
+          YouTube Data API             Brave Web Search
+                  |                         |
+          Candidate pipeline          Reel candidate pipeline
+                  |                         |
+          YouTube IFrame player       Meta oEmbed display
+                  |                         |
+                  +------------+------------+
+                               |
+                       Event / Audit Log
+                               |
+                      Session Database
 ```
 
-Verify that an error-150 candidate is skipped, the next playable candidate
-opens, session memory records the unavailable ID, and the player viewport is
-9:16. Only then update the completed status and push the checkpoint.
+Discovery, viewing and observation are separate responsibilities. A search API finding a Reel does not mean the Reel can be embedded; an embed being visible does not mean its internal media can be inspected by the agent.
+
+## 23.3 What autonomy means in the finished product
+
+The agent should autonomously:
+
+1. Turn a broad topic into useful search queries.
+2. Collect and normalize candidate content from enabled discovery sources.
+3. Rank candidates using available evidence and the user's session goal.
+4. Choose whether to open, skip, search again, explore a related topic, wait or stop.
+5. Remember viewed and unavailable items across the session.
+6. Avoid repetitive loops and respect time/request budgets.
+7. Explain its action at a high level and recover from item-level errors.
+8. Produce a useful session summary and exploration graph.
+
+The agent should **not** autonomously bypass a platform's intended interface or access restrictions. The scope of autonomy is limited to capabilities exposed by each adapter.
+
+## 23.4 Release milestones
+
+### Milestone A — Reliable YouTube MVP
+
+- All offline tests green on the latest commit.
+- YouTube search, candidate validation, live player opening and next-item navigation work.
+- Unavailable embed candidates are skipped safely; infrastructure failures remain visible.
+- Session memory and clear live status are correct.
+
+### Milestone B — Instagram Topic Explorer
+
+- Public indexed Reel discovery works through the search provider.
+- Canonical URLs and shortcodes are validated and deduplicated.
+- Eligible public Reels display through Meta oEmbed.
+- Related-topic exploration, session memory and user-directed original links work.
+- The UI clearly says that it is not the native Instagram Reels feed and does not claim visual analysis from metadata alone.
+
+### Milestone C — Unified Doomscroller
+
+- One agent/control plane supports both adapters.
+- Platform-specific discovery/viewer limitations are explicit.
+- User can switch platforms and compare session results.
+- The shared candidate schema, planner and memory work consistently across platforms.
+
+### Milestone D — Production-quality application
+
+- Persistent sessions and user-controlled data retention.
+- Full dashboard and reliable pause/resume/stop.
+- Observability, budgets, error recovery and secure secrets.
+- Automated tests plus documented manual smoke tests for each supported platform.
+- Privacy, security, platform terms and deployment checks completed.
+
+A complete project does **not** require a vector database, custom ranking model or multi-agent framework on day one. Those are later optimizations. The core definition is a reliable, visible, controllable agent that makes meaningful next-step decisions over real, legally accessible content and remembers what it has done.
+
+------------------------------------------------------------------------
+
+# 24. Working Rules for the Next Checkpoint
+
+1. Continue from GitHub `main` commit `a1fa4fba2bef14629b40582102478c17dd489d95`; do not recreate completed modules.
+2. Fix the three unavailable-item planner tests before starting Instagram implementation.
+3. Preserve YouTube behavior and the existing flat `backend/src` architecture.
+4. Keep GitHub read-only unless the user explicitly asks to change that rule. Apply and test changes locally in VS Code.
+5. Do not describe CI as passing until a fresh run is green.
+6. Keep Instagram account type personal and mode explorer; no personal-account OAuth or login scraping is planned.
+7. Build public discovery and official embed display as separate components.
+8. Treat Instagram search snippets as weak metadata evidence; do not infer video contents the agent cannot access.
+9. Keep each milestone small, with targeted tests followed by the entire offline suite.
+
+**Immediate next coding task:** fix `is_item_excluded()` filtering in `local_planner.py` and both candidate filtering/OPEN validation paths in `planner.py`, then run the 111-test suite again.
+
