@@ -874,29 +874,30 @@ The final product should feel like:
 
 # 20. Immediate Next Task
 
-Platform feasibility research established YouTube as the first integration target.
-The deterministic candidate/data layer, agent state machine, session state,
-and LLM planner integration are implemented and tested.
+The first live-player integration and the Shorts-focused discovery update are now
+present on `main`. The immediate task is to make the committed discovery pipeline
+importable and validate the complete pipeline before another live-agent run.
 
-Next focus:
+### Next implementation sequence
 
-### Platform Adapter / Execution Boundary
+1. Add `is_short_candidate(candidate)` to `backend/src/short_detector.py`.
+   The current `candidate_pipeline.py` imports this function, but the committed
+   detector does not define it. This currently causes an import-time failure.
+2. Keep the helper explicitly heuristic: retain videos up to 60 seconds; retain
+   61-180 second videos only when the available `snippet.publishedAt` timestamp
+   is on/after 2024-10-15; reject durations over 180 seconds. Missing/invalid
+   dates should reject only the 61-180 second range.
+3. Add boundary tests for 60, 61, 180, and 181 seconds, plus missing/invalid
+   publication dates and timezone handling.
+4. Run the complete offline backend suite and inspect the test discovery result.
+5. Run the live agent with the Shorts-focused `CandidatePipeline` and verify
+   discovery -> open -> playback -> next candidate.
+6. Handle player/embed failures per candidate so one unavailable embed does not
+   terminate the entire session.
 
-Build the next deterministic layer between the planner and the real platform:
-
-1. Keep all platform-specific operations behind `PlatformAdapter`.
-2. Define the execution contract for `SEARCH`, `OPEN`, `SCROLL`, `BACK`, `WAIT`,
-   `EXPLORE`, and `STOP`.
-3. Connect the existing YouTube candidate/content layer to the adapter cleanly.
-4. Add deterministic handling for unsupported operations instead of allowing
-   the planner to issue arbitrary platform commands.
-5. Add error, rate-limit, and authentication-required handling at the adapter
-   boundary.
-6. Test the adapter independently before introducing live UI/browser control.
-
-The goal of this step is to make the planner capable of producing validated
-high-level actions while the adapter remains the only layer allowed to perform
-platform operations.
+The live adapter currently advances through candidates collected by the local
+search pipeline. It is not native YouTube Shorts-feed automation. Preserve this
+ distinction in code, logs, and documentation.
 
 ------------------------------------------------------------------------
 
@@ -904,12 +905,25 @@ platform operations.
 
 **Project:** AI Doomscroller
 
-**Status:** Foundations complete / first platform integration in progress
+**Status:** Core agent/execution foundation, free-tier planner fallback,
+Shorts-focused discovery, and a visible YouTube player integration are present
+on `main`. End-to-end resilient doomscrolling is not complete.
 
-**Current goal:** Build a real autonomous short-form-content
-doomscrolling agent with a live view of its actions.
+**Current goal:** Stabilize the existing discovery-to-player loop, then build
+content observation, robust candidate failure handling, session exploration,
+and user-facing controls.
 
-**Latest checkpoint:** 35/35 offline tests passing after hardening Agent/Planner session integration and graceful PlannerError handling.
+**Latest repository checkpoint:** `main` at `e65b729f544a444fb0c198cc66ee9033c5794ab0`
+(December 2, 2026), two commits ahead of the previously inspected live-player
+checkpoint `ec2c3870f3182f3af1334134b47a6b9fa644f6fe`. The user successfully ran
+`check_shorts_search.py "Cars" --limit 10` and reported 10/10 returned videos in
+the review shortlist. This is a discovery-audit result, not a full backend test
+result or confirmation that the videos are Shorts.
+
+**Latest test status:** The earlier execution-boundary checkpoint recorded
+46 passing offline tests. The newest Shorts/provider additions are committed,
+but a full-suite result for commit `e65b729` has not yet been confirmed. Do not
+assume the latest full test suite passes until it is run.
 
 ## Completed so far
 
@@ -980,12 +994,13 @@ and metadata retrieval are functioning end-to-end.
 
 ## Immediate next task
 
-The **Shorts candidate/filtering layer, quota layer, deterministic agent-control foundation, session state, and LLM planner integration are implemented and tested**.
+The next blocking issue is the missing `is_short_candidate()` function imported by
+`candidate_pipeline.py`. Add it to `short_detector.py`, add boundary tests, and
+run the entire offline suite. After that, perform a live run and harden the
+candidate-advance path against embed/playback errors.
 
-Next work should continue from the **platform adapter / execution boundary**. The current YouTube adapter exposes the platform interface and candidate/content operations, but full scrolling/navigation execution is not implemented yet.
 
-
-### Latest Agent/Planner hardening checkpoint
+### Historical Agent/Planner hardening checkpoint (35-test baseline)
 
 Implemented and tested:
 
@@ -1008,7 +1023,7 @@ Ran 35 tests
 OK
 ```
 
-The full offline suite currently passes **35/35 tests**.
+At that historical checkpoint, the full offline suite passed **35/35 tests**. The later execution-boundary checkpoint recorded 46 passing tests; see Section 21.
 
 ### Completed: Short-form candidate layer
 
@@ -1072,7 +1087,7 @@ Implemented and tested:
 
 Session state is now integrated with the agent and planner. The LLM can consume session context but does not directly mutate session memory.
 
-### LLM Planner
+### Base LLM Planner (initial implementation)
 
 Implemented:
 
@@ -1085,6 +1100,12 @@ Implemented:
 - The LLM client is dependency-injected, allowing completely offline planner tests.
 - The default model can be configured with `DOOMSCROLLER_PLANNER_MODEL`; the current default is `gpt-5.6-luna`.
 - The planner does not receive or execute arbitrary browser commands.
+
+The live runner now uses `ResilientPlanner` rather than requiring the original
+OpenAI-only setup. Its optional provider chain is Gemini -> Groq -> OpenRouter
+free, followed by deterministic `LocalPlanner` rules. The underlying `Planner`
+continues to validate structured actions; provider fallback is a wrapper around
+that planner contract.
 
 ### Planner validation
 
@@ -1141,29 +1162,36 @@ new-candidate pipeline
 future ranking / agent decision
 ```
 
-The bounded agent loop and planner integration now exist and are tested,
-but the project is **not yet a real live doomscrolling agent**. The remaining
-core work is to connect the deterministic control loop to an authorized platform
-execution layer and eventually expose that activity through the live UI.
+The bounded agent loop, deterministic execution boundary, visible player
+bridge, and live candidate-list adapter now exist. The project is **not yet a
+complete autonomous doomscrolling agent**: observation is still metadata-limited,
+related-topic exploration and durable session memory remain incomplete, player
+failures need candidate-level recovery, and the user-facing session controls are
+not yet implemented.
 
 
 ## Important design decision
 
-Do not equate `duration < 60 seconds` with an authoritative YouTube
-Shorts classification. It is an initial short-form candidate heuristic.
-The later platform/content layer can add stronger signals where available.
+Do not equate a short duration or a `#Shorts` marker with an authoritative
+YouTube Shorts classification. Standard channels can have square/vertical
+Shorts up to three minutes for videos uploaded on/after October 15, 2024; older
+Shorts of up to 60 seconds remain candidates. The Data API does not expose the
+video aspect ratio or a definitive Shorts flag, and `snippet.publishedAt` is
+not always identical to the original upload timestamp. Treat the result as a
+review candidate, not a confirmed Short. See Section 22.
 
 **Do not:** Start with a fake feed, generic chatbot, uncontrolled scraper,
 or LLM-controlled arbitrary browser commands. The LLM/decision layer now
 exists behind structured action validation, but platform execution must still
 remain behind the deterministic adapter/tool boundary.
 
+
 ------------------------------------------------------------------------
 
-# 21. Execution Boundary Implementation (Branch: `feat/execution-boundary`)
+# 21. Execution Boundary Implementation (initially developed on `feat/execution-boundary`)
 
-This section records the implementation work started after the previous
-checkpoint. The existing `main` branch is unchanged.
+This section records the execution-boundary implementation. It was initially
+worked on in the feature branch and was subsequently incorporated into `main`.
 
 ## Added
 
@@ -1177,14 +1205,11 @@ checkpoint. The existing `main` branch is unchanged.
   - Does not execute arbitrary LLM-generated commands.
 - `Agent.run()` uses the deterministic executor by default. An executor may
   be injected when an event sink or custom execution wrapper is needed.
-- `PlatformAdapter` now owns the shared `UnsupportedOperationError` so the
-  error type is not defined only inside the YouTube adapter.
+- `PlatformAdapter` owns the shared `UnsupportedOperationError`.
 - `YouTubeClient` distinguishes authentication failures and recognized quota
-  or rate-limit responses from generic API errors using structured API error
-  reasons.
-- Agent state-transition rules now allow expected action failures to transition
-  into error, authentication-required, or rate-limited states. Search from the
-  decision state is also an explicitly allowed transition.
+  or rate-limit responses from generic API errors.
+- Agent state-transition rules allow expected action failures to transition
+  into error, authentication-required, or rate-limited states.
 
 ## Tests and CI
 
@@ -1196,23 +1221,224 @@ checkpoint. The existing `main` branch is unchanged.
 - Added `.github/workflows/backend-tests.yml` to run offline unit tests under
   Python 3.12.
 
-## Validation status
+## Validation at this checkpoint
 
-GitHub Actions verified the offline backend suite: **46 tests passed** (Python
-3.12; no live API keys required). The successful run is recorded here:
-https://github.com/VivekA28/ai-doomscroller/actions/runs/38297982165
+The execution-boundary checkpoint recorded **46 passing offline tests** on
+Python 3.12, without live API keys. This is a historical checkpoint; it does
+not validate the later provider-fallback and Shorts-discovery commits.
 
-Run locally from the backend directory:
+Run locally from `backend/`:
 
 ```bash
-python3 -m unittest discover -s . -p 'test_*.py' -v
+python -m unittest discover -s . -p 'test_*.py' -v
 ```
 
-## Important limitation remains
+## Scope note
 
-This work makes execution outcomes deterministic and observable; it does not
-implement live YouTube browser navigation. The current YouTube Data API adapter
-still intentionally rejects `SCROLL` and browser-style `BACK`. Candidate
-metadata lookup through `OPEN` is not equivalent to opening a real viewing
-page or playing a video. Live UI navigation must remain a separate authorized
-adapter capability and needs its own tests.
+The original API-backed `YouTubeAdapter` intentionally rejects `SCROLL` and
+browser-style `BACK`. The later `LiveYouTubeAdapter` adds local candidate-list
+navigation through `LocalPlayerBridge`; that later capability is described in
+Section 22. It is still not native YouTube Shorts-feed navigation.
+
+
+------------------------------------------------------------------------
+
+# 22. Latest Main Checkpoint — December 2, 2026
+
+## Repository state
+
+- Repository: `VivekA28/ai-doomscroller`
+- Branch inspected: `main`
+- Latest inspected commit: `e65b729f544a444fb0c198cc66ee9033c5794ab0`
+- Previous live-player checkpoint: `ec2c3870f3182f3af1334134b47a6b9fa644f6fe`
+- Comparison: `main` is **2 commits ahead and 0 behind** the previous checkpoint.
+
+Commits added since the previous inspection:
+
+1. `8525564de3916fc5480f5644f09e96b6503b402b` — resilient planner with
+   provider failover and local fallback.
+2. `e65b729f544a444fb0c198cc66ee9033c5794ab0` — Shorts-focused YouTube search,
+   topic relevance filtering, and a diagnostic discovery script.
+
+## Provider fallback
+
+Added:
+
+- `backend/src/provider_clients.py`
+  - Gemini client.
+  - Groq client.
+  - OpenRouter free-router client.
+  - Normalized provider errors and provider-disable decisions.
+- `backend/src/local_planner.py`
+  - Deterministic no-LLM planner for local development.
+- `backend/src/resilient_planner.py`
+  - Tries configured providers in order: Gemini -> Groq -> OpenRouter free.
+  - Falls back to local rules when remote providers are missing or unavailable.
+  - Propagates session context to remote and local planners.
+- `backend/run_live_agent.py`
+  - Supports `--planner auto|gemini|groq|openrouter|local`.
+  - Loads `backend/.env` relative to the runner file.
+  - Requires `YOUTUBE_API_KEY`; remote LLM provider keys are optional in
+    `auto`/`local` mode.
+
+The OpenAI provider is intentionally not part of the live runner's automatic
+free-tier chain. Provider free-tier quotas and model availability remain
+account/provider dependent.
+
+Run from `backend/`:
+
+```bash
+python run_live_agent.py --planner auto --max-steps 8
+```
+
+## Shorts-focused discovery and topic relevance
+
+Added or updated:
+
+- `backend/src/topic_relevance.py`
+  - Infers a supported topic profile for automotive searches.
+  - Adds the YouTube Autos & Vehicles category filter for automotive topics.
+  - Excludes strong toy/children's-content metadata markers.
+  - Requires category or specific automotive terms to disambiguate generic
+    results for the supported automotive profile.
+  - Unknown topic profiles currently pass through rather than being rejected.
+- `backend/src/youtube_client.py`
+  - Adds `search_shorts()`.
+  - Uses `videoDuration=short`, `videoEmbeddable=true`, and a category filter
+    where a known topic profile supports one.
+  - Adds `#Shorts` search text and negative query terms for the automotive
+    profile.
+- `backend/src/candidate_pipeline.py`
+  - Defaults to `shorts_only=True`.
+  - Searches through `search_shorts()` by default.
+  - Enriches search results through `videos.list`.
+  - Screens candidate duration/format signals and topic relevance.
+  - Deduplicates accepted candidates through `CandidateStore`.
+  - Exposes `last_search_report` counters and accepted titles.
+- `backend/check_shorts_search.py`
+  - Audits Shorts-focused search without opening or playing videos.
+  - Reports duration, publication timestamp, text markers, topic relevance,
+    and a review shortlist.
+- Added `backend/src/test_shorts_discovery_relevance.py` for deterministic
+  search-parameter and relevance-filter tests.
+
+## User-run discovery audit
+
+The user ran:
+
+```bash
+python check_shorts_search.py "Cars" --limit 10
+```
+
+Observed result:
+
+- 10 search IDs returned.
+- 10 metadata records returned.
+- 10/10 entered the review shortlist.
+- All 10 were automotive-topic relevant under the current metadata filter.
+- Durations ranged from 9 to 99 seconds.
+- The audit used one `search.list` and one `videos.list` call.
+- No videos were opened or played.
+
+This validates that the user's local diagnostic script returned a useful
+shortlist for this query. It does **not** validate `CandidatePipeline.search()`
+or prove that the returned videos are confirmed Shorts.
+
+## Blocking integration defect found during source review
+
+`backend/src/candidate_pipeline.py` currently imports and calls:
+
+```python
+from src.short_detector import is_short_candidate
+```
+
+However, the committed `backend/src/short_detector.py` defines only
+`parse_duration`, `duration_score`, `text_score`, and `detect_signals`. It does
+not define `is_short_candidate`.
+
+Consequences:
+
+- Importing `CandidatePipeline` raises `ImportError`.
+- The live runner imports `CandidatePipeline`, so the live run is blocked before
+  the agent loop starts.
+- `backend/check_shorts_search.py` can still run because it imports
+  `parse_duration` and topic relevance directly; it does not import the
+  candidate pipeline. This is why the standalone audit can succeed while the
+  live pipeline remains broken.
+
+### Required fix
+
+Add `is_short_candidate(candidate)` to `backend/src/short_detector.py` and test
+it. Use the helper as a **review-candidate heuristic**, not authoritative
+classification:
+
+- Reject missing/invalid/zero duration and durations over 180 seconds.
+- Keep videos up to 60 seconds without requiring the extended-duration date.
+- For 61-180 second videos, require the available `snippet.publishedAt` value
+  to be on/after October 15, 2024.
+- Reject 61-180 second videos if that timestamp is missing or invalid.
+- Do not require a `#Shorts` marker; it is supporting metadata, not proof.
+
+This matches the distinction between the original <=60-second Shorts and the
+later three-minute Shorts policy for standard channels. It remains a heuristic
+because the Data API does not expose aspect ratio, `publishedAt` can differ from
+the original upload time in some cases, and Official Artist Channels have a
+separate December 8, 2025 transition date.
+
+## Current limitations
+
+- YouTube Data API `videoDuration=short` is a duration bucket, not a Shorts
+  classification flag.
+- Shorts eligibility also depends on square/vertical aspect ratio, which is not
+  included in the fields currently requested by `YouTubeClient`.
+- The category and text filters are metadata heuristics. They may exclude some
+  relevant content or retain irrelevant content.
+- `is_topic_relevant()` currently has a deterministic automotive profile;
+  unsupported topics pass through with no topic-specific filtering.
+- `LiveYouTubeAdapter` scrolls through the candidates collected by Doomscroller;
+  it does not navigate YouTube's native Shorts feed.
+- A player/embed failure can still turn the action into an execution error and
+  end the current bounded agent run. Candidate-level skip/retry is not yet
+  implemented.
+- The visible player may require the user to press Play, depending on browser
+  autoplay policy.
+- The product still lacks the full observation, related-topic exploration,
+  persistent session storage, and Start/Pause/Resume/Stop UI experience.
+
+## Validation status
+
+- The user successfully ran the standalone Shorts discovery audit described
+  above.
+- The repository contains new unit tests for provider fallback and Shorts
+  discovery/relevance.
+- A full offline-suite result for commit `e65b729` has not yet been confirmed
+  during this inspection. The previously documented 46-test result belongs to
+  the earlier execution-boundary checkpoint.
+- The source-review defect (`is_short_candidate` missing) must be fixed before
+  treating the live runner or candidate pipeline as ready for another test run.
+
+## Immediate next steps
+
+1. Add the missing candidate predicate and focused boundary tests.
+2. Run the entire backend offline test suite and resolve any regressions.
+3. Run the live agent and verify candidate discovery, opening, playback, and
+   advancing to another unseen candidate.
+4. Treat embed/player failures as candidate-level failures: record the failed
+   video ID, skip it, and continue when another candidate is available.
+5. Align the standalone audit with the shared detector helper so audit and live
+   pipeline use the same definition of a review candidate.
+6. Update this file after the next confirmed test/live-run checkpoint.
+
+------------------------------------------------------------------------
+
+## External policy/API references used for this checkpoint
+
+- YouTube Help — *Understand three-minute YouTube Shorts*:
+  https://support.google.com/youtube/answer/15424877
+- YouTube Data API — `videos` resource:
+  https://developers.google.com/youtube/data/reference/rest/v3/videos
+
+These references explain the duration/date constraints and the limitations of
+using `snippet.publishedAt` as an upload-date proxy. Confirm platform policy
+again before implementing platform-specific classification logic.
+
