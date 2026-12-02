@@ -1,6 +1,12 @@
 import re
+from datetime import datetime, timezone
 
-from src.models import CandidateSignals
+from src.models import CandidateSignals, VideoCandidate
+
+
+# YouTube began treating square/vertical uploads up to three minutes as
+# Shorts for standard channels when uploaded on or after this date.
+THREE_MINUTE_SHORTS_CUTOFF = datetime(2024, 10, 15, tzinfo=timezone.utc)
 
 
 def parse_duration(duration: str) -> int:
@@ -69,7 +75,7 @@ def text_score(title: str) -> float:
 
 def detect_signals(title: str, duration: str) -> CandidateSignals:
     """
-    Generate independent signals for a YouTube video.
+    Generate independent short-form signals for a YouTube video.
     """
     seconds = parse_duration(duration)
 
@@ -78,3 +84,38 @@ def detect_signals(title: str, duration: str) -> CandidateSignals:
         text_score=text_score(title),
         visual_score=None,
     )
+
+
+def is_short_candidate(candidate: VideoCandidate) -> bool:
+   
+    duration_seconds = candidate.duration_seconds
+    if (
+        not isinstance(duration_seconds, int)
+        or isinstance(duration_seconds, bool)
+        or duration_seconds <= 0
+        or duration_seconds > 180
+    ):
+        return False
+
+    # The original <=60-second Shorts rules predate the three-minute change.
+    if duration_seconds <= 60:
+        return True
+
+    metadata = candidate.metadata if isinstance(candidate.metadata, dict) else {}
+    snippet = metadata.get("snippet") or {}
+    if not isinstance(snippet, dict):
+        return False
+
+    published_at = snippet.get("publishedAt")
+    if not isinstance(published_at, str) or not published_at.strip():
+        return False
+
+    try:
+        published = datetime.fromisoformat(published_at.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+
+    if published.tzinfo is None:
+        published = published.replace(tzinfo=timezone.utc)
+
+    return published.astimezone(timezone.utc) >= THREE_MINUTE_SHORTS_CUTOFF
