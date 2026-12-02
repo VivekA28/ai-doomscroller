@@ -4,18 +4,69 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="strict-origin-when-cross-origin">
-  <title>Doomscroller — Local Player</title>
+  <title>Doomscroller — Vertical YouTube Player</title>
   <style>
-    :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #101114; color: #f3f4f6; }
-    body { max-width: 1040px; margin: 0 auto; padding: 24px; }
+    :root {
+      color-scheme: dark;
+      font-family: system-ui, sans-serif;
+      background: #101114;
+      color: #f3f4f6;
+    }
+    * { box-sizing: border-box; }
+    body { max-width: 1120px; margin: 0 auto; padding: 20px 24px 36px; }
     h1 { margin: 0 0 8px; font-size: clamp(1.5rem, 4vw, 2.1rem); }
+    h2 { margin-top: 0; font-size: 1.1rem; }
     p { color: #b9bdc7; line-height: 1.45; }
-    .panel { background: #191b21; border: 1px solid #343741; border-radius: 14px; padding: 16px; margin: 16px 0; }
-    .player-wrap { width: 100%; max-width: 800px; min-width: 200px; margin: 0 auto; }
-    #player { width: 100%; aspect-ratio: 16 / 9; min-height: 200px; }
+    .panel {
+      background: #191b21;
+      border: 1px solid #343741;
+      border-radius: 14px;
+      padding: 16px;
+      margin: 16px 0;
+    }
+    .player-panel { max-width: 470px; margin: 18px auto; }
+    /* A vertical viewport. This changes the player frame, not the source video. */
+    .player-stage {
+      width: min(100%, 405px, 40.5vh);
+      min-width: 200px;
+      aspect-ratio: 9 / 16;
+      position: relative;
+      margin: 0 auto;
+      overflow: hidden;
+      border-radius: 10px;
+      background: #000;
+    }
+    #player {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+    #player iframe {
+      position: absolute;
+      inset: 0;
+      width: 100% !important;
+      height: 100% !important;
+    }
     .controls, form { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-    input { flex: 1; min-width: 230px; background: #0e0f12; color: #fff; border: 1px solid #464a56; border-radius: 8px; padding: 11px 12px; }
-    button { background: #e5e7eb; color: #111827; border: 0; border-radius: 8px; padding: 11px 14px; font-weight: 650; cursor: pointer; }
+    input {
+      flex: 1;
+      min-width: 230px;
+      background: #0e0f12;
+      color: #fff;
+      border: 1px solid #464a56;
+      border-radius: 8px;
+      padding: 11px 12px;
+    }
+    button {
+      background: #e5e7eb;
+      color: #111827;
+      border: 0;
+      border-radius: 8px;
+      padding: 11px 14px;
+      font-weight: 650;
+      cursor: pointer;
+    }
     button.secondary { background: #2a2d35; color: #f3f4f6; border: 1px solid #464a56; }
     button:focus-visible, input:focus-visible { outline: 2px solid #93c5fd; outline-offset: 2px; }
     #status { font-weight: 650; }
@@ -23,15 +74,23 @@
     .notice { font-size: .92rem; }
     .dot { display: inline-block; height: 9px; width: 9px; border-radius: 100%; background: #737783; margin-right: 7px; }
     .dot.online { background: #86efac; }
+    .muted { color: #9ca3af; font-size: .88rem; }
+    @media (max-width: 520px) {
+      body { padding: 14px 12px 28px; }
+      .player-panel { padding: 12px; }
+    }
   </style>
 </head>
 <body>
-  <h1>Doomscroller · Local YouTube Player</h1>
-  <p>Real YouTube playback surface for local development. Agent commands will appear here; this page does not imitate YouTube's native Shorts feed.</p>
+  <h1>Doomscroller · Vertical YouTube Player</h1>
+  <p>Real YouTube playback in a 9:16 viewport. Agent commands appear here. This is a vertical player surface, not YouTube's native Shorts feed.</p>
 
-  <section class="panel player-wrap" aria-label="YouTube video player">
-    <div id="player"></div>
+  <section class="panel player-panel" aria-label="Vertical YouTube video player">
+    <div class="player-stage">
+      <div id="player"></div>
+    </div>
     <p id="player-message" role="status" aria-live="polite">Loading the official YouTube player…</p>
+    <p class="muted">Vertical videos can fill this frame. Landscape videos retain their original shape and may appear with empty space above and below.</p>
   </section>
 
   <section class="panel">
@@ -42,12 +101,12 @@
       <button id="resume" class="secondary" type="button">Play</button>
       <button id="stop" class="secondary" type="button">Stop</button>
     </div>
-    <p class="notice">The player is kept fully visible with its standard controls. Entering an ID cues the video first. Click Enable playback if you'd like agent-loaded videos to attempt playback; browser autoplay rules may still require using the player’s Play control.</p>
+    <p class="notice">Videos are cued first. Click Enable playback to let agent-loaded videos attempt playback; browser autoplay rules may still require pressing Play in the player.</p>
   </section>
 
   <section class="panel">
     <h2>Manual bridge check</h2>
-    <p>Optional smoke test: enter an 11-character YouTube video ID. This is only a player-interface test and does not bypass candidate validation in the agent.</p>
+    <p>Optional smoke test: enter an 11-character YouTube video ID. This does not bypass candidate validation in the agent.</p>
     <form id="manual-form">
       <input id="video-id" name="video-id" maxlength="11" pattern="[A-Za-z0-9_-]{11}" placeholder="YouTube video ID (11 characters)" autocomplete="off" required>
       <button type="submit">Cue video</button>
@@ -69,8 +128,6 @@
     let playerReady = false;
     let polling = false;
     let playbackEnabled = false;
-    // Start with the official IFrame API sample so the player is initialized
-    // with a valid video instead of an empty player (which can raise error 2).
     const DEFAULT_VIDEO_ID = 'M7lc1UVf-VE';
     let currentVideoId = DEFAULT_VIDEO_ID;
     let pendingCommandId = null;
@@ -138,20 +195,21 @@
       const message = `YouTube player error ${event.data}: ${detail}`;
       el('player-message').textContent = message;
       if (pendingCommandId) {
+        const commandId = pendingCommandId;
+        pendingCommandId = null;
         postEvent({
-          type: 'command_result', command_id: pendingCommandId, success: false,
+          type: 'command_result', command_id: commandId, success: false,
           video_id: currentVideoId, player_state: 'error', message
         });
-        pendingCommandId = null;
       }
       postEvent({ type: 'player_state', video_id: currentVideoId, player_state: 'error', message });
     }
 
     window.onYouTubeIframeAPIReady = function () {
       player = new YT.Player('player', {
-        width: '100%', height: '450',
+        width: 405, height: 720,
         videoId: DEFAULT_VIDEO_ID,
-        playerVars: { controls: 1, autoplay: 0, enablejsapi: 1, origin: window.location.origin, rel: 0 },
+        playerVars: { controls: 1, autoplay: 0, enablejsapi: 1, playsinline: 1, origin: window.location.origin, rel: 0 },
         events: { onReady: onPlayerReady, onStateChange: onPlayerStateChange, onError: onPlayerError }
       });
     };
@@ -166,8 +224,9 @@
           if (playbackEnabled) player.loadVideoById(currentVideoId);
           else player.cueVideoById(currentVideoId);
         } catch (error) {
-          postEvent({ type: 'command_result', command_id: pendingCommandId, success: false, message: String(error), video_id: currentVideoId, player_state: 'error' });
+          const commandId = pendingCommandId;
           pendingCommandId = null;
+          postEvent({ type: 'command_result', command_id: commandId, success: false, message: String(error), video_id: currentVideoId, player_state: 'error' });
         }
         return;
       }

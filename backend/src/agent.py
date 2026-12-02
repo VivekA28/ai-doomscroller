@@ -122,6 +122,14 @@ class Agent:
         if self.session is None:
             self.session = SessionState(goal=goal)
 
+    def _sync_unavailable_items(self) -> None:
+        """Copy live-adapter rejects into session memory for planner filtering."""
+        if self.session is None:
+            return
+        unavailable = getattr(self.adapter, "unavailable_item_ids", ())
+        for item_id in unavailable:
+            self.session.record_unavailable_item(item_id)
+
     @staticmethod
     def _candidate_metadata(candidate) -> dict:
         """Convert a normalized candidate to the planner/UI-safe item payload."""
@@ -155,12 +163,16 @@ class Agent:
                 raise InvalidTransitionError(
                     f"Invalid transition for BACK: {self.state.value} -> back"
                 )
-            restored = self.adapter.back()
+            try:
+                restored = self.adapter.back()
+            finally:
+                self._sync_unavailable_items()
             if self.session is not None:
                 self.session.record_action(action)
             self.transition(AgentState.OBSERVE)
             if restored is None:
-                self._create_observation(current_item_id=None, preserve=True)
+                current_id = getattr(self.adapter, "current_item_id", None)
+                self._create_observation(current_item_id=current_id, preserve=True)
             else:
                 self._create_observation(
                     current_item_id=restored.video_id,
@@ -181,13 +193,12 @@ class Agent:
         elif action.type != ActionType.STOP and self.session is None:
             raise RuntimeError("SessionState must exist before this action")
 
-        if action.type == ActionType.OPEN and self.session.has_seen_item(action.value):
+        if action.type == ActionType.OPEN and self.session.is_item_excluded(action.value):
             raise ValueError(
-                f"OPEN target has already been viewed in this session: {action.value}"
+                f"OPEN target has already been viewed or is unavailable: {action.value}"
             )
 
-        # Stop the actual player before making STOPPED terminal. This lets the
-        # executor report a bridge failure while the state machine can recover.
+        # Stop the actual player before making STOPPED terminal.
         if action.type == ActionType.STOP:
             self.adapter.stop_playback()
 
@@ -211,21 +222,51 @@ class Agent:
 
         elif action.type == ActionType.OPEN:
             opened = self.adapter.open(action.value)
-            self.session.record_item(action.value)
+            self._sync_unavailable_items()
+            if opened is not None:
+                # A live adapter may have skipped the requested ID and opened
+                # another candidate. Record the item the player actually opened.
+                actual_item_id = opened.video_id
+                self.session.record_item(actual_item_id)
+                metadata = {"item": self._candidate_metadata(opened)}
+                current_item_id = actual_item_id
+            elif hasattr(self.adapter, "unavailable_item_ids"):
+                # No playable candidate was found. Preserve the adapter's real
+                # current item (which may be None on the first attempted open).
+                metadata = self._UNSET
+                current_item_id = getattr(self.adapter, "current_item_id", None)
+            else:
+                # Preserve compatibility with metadata-only adapters that
+                # historically return None after a successful OPEN operation.
+                self.session.record_item(action.value)
+                metadata = None
+                current_item_id = action.value
+
             self.transition(AgentState.OBSERVE)
-            metadata = {"item": self._candidate_metadata(opened)} if opened is not None else None
-            self._create_observation(
-                current_item_id=action.value,
-                metadata=metadata,
-                preserve=True,
-            )
+            if metadata is self._UNSET:
+                self._create_observation(
+                    current_item_id=current_item_id,
+                    preserve=True,
+                )
+            else:
+                self._create_observation(
+                    current_item_id=current_item_id,
+                    metadata=metadata,
+                    preserve=True,
+                )
 
         elif action.type == ActionType.SCROLL:
             advanced = self.adapter.scroll()
+            self._sync_unavailable_items()
             if advanced is not None:
                 self.session.record_item(advanced.video_id)
             self.transition(AgentState.OBSERVE)
-            if advanced is None:
+            if advanced is None and hasattr(self.adapter, "unavailable_item_ids"):
+                self._create_observation(
+                    current_item_id=getattr(self.adapter, "current_item_id", None),
+                    preserve=True,
+                )
+            elif advanced is None:
                 # Existing mock/metadata-only adapters can still return None.
                 self._create_observation(preserve=True)
             else:

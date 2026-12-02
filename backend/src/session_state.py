@@ -11,6 +11,7 @@ class SessionState:
     goal: str
     current_topic: str | None = None
     seen_item_ids: set[str] = field(default_factory=set)
+    unavailable_item_ids: set[str] = field(default_factory=set)
     searched_topics: list[str] = field(default_factory=list)
     discovered_topics: list[str] = field(default_factory=list)
     action_history: list[AgentAction] = field(default_factory=list)
@@ -30,6 +31,13 @@ class SessionState:
 
     def record_item(self, item_id: str) -> None:
         self.seen_item_ids.add(item_id)
+        # A successfully opened item must not remain in the unavailable set.
+        self.unavailable_item_ids.discard(item_id)
+
+    def record_unavailable_item(self, item_id: str) -> None:
+        """Remember an item the embedded player explicitly rejected."""
+        if item_id and item_id not in self.seen_item_ids:
+            self.unavailable_item_ids.add(item_id)
 
     def record_discovered_topic(self, topic: str) -> None:
         if topic and not self._contains_casefolded(
@@ -38,7 +46,15 @@ class SessionState:
             self.discovered_topics.append(topic)
 
     def has_seen_item(self, item_id: str) -> bool:
+        """Return whether this session successfully opened the item."""
         return item_id in self.seen_item_ids
+
+    def is_item_excluded(self, item_id: str) -> bool:
+        """Return whether an item should be withheld from planner selection."""
+        return (
+            item_id in self.seen_item_ids
+            or item_id in self.unavailable_item_ids
+        )
 
     def to_dict(self) -> dict[str, Any]:
         """Return a deterministic JSON-safe snapshot for planner/UI use."""
@@ -46,6 +62,7 @@ class SessionState:
             "goal": self.goal,
             "current_topic": self.current_topic,
             "seen_item_ids": sorted(self.seen_item_ids),
+            "unavailable_item_ids": sorted(self.unavailable_item_ids),
             "searched_topics": list(self.searched_topics),
             "discovered_topics": list(self.discovered_topics),
             "recent_actions": [
