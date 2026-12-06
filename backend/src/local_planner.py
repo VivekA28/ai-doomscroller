@@ -24,7 +24,7 @@ class LocalPlanner:
         else:
             unseen = [
                 item_id for item_id in observation.candidates
-                if not self.session.has_seen_item(item_id)
+                if not self.session.is_item_excluded(item_id)
             ]
 
         if observation.current_item_id is None:

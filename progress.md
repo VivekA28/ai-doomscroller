@@ -719,8 +719,9 @@ Status markers: `[x]` implemented/verified, `[-]` partially implemented or needs
 ## Phase 9 — Evaluation and reliability
 
 - [x] Offline unit tests for the agent, planner, adapters, quota and provider fallback.
-- [-] Latest GitHub CI is red: 111 tests ran, with three failures in unavailable-item filtering.
-- [ ] Green full backend suite on the latest commit.
+- [x] Planner fix passed all 111 backend tests in an isolated checkout. The project owner also reported a passing local run.
+- [x] Architecture audit completed against the repository and the reference projects.
+- [ ] Green GitHub CI on a commit containing the planner fix.
 - [ ] Real YouTube browser validation after the recovery fix.
 - [ ] Instagram discovery and oEmbed smoke tests using eligible public posts.
 - [ ] Evaluation for relevance, novelty, duplicates, exploration quality, latency, quotas, failures and user satisfaction.
@@ -852,14 +853,13 @@ The final product should feel like:
 
 ------------------------------------------------------------------------
 
-# 20. Current Repository Checkpoint — 2026-12-03
+# 20. Current Repository Checkpoint — 2026-12-07
 
 ## Repository state
 
 - Repository: `VivekA28/ai-doomscroller`
-- Latest inspected `main` commit: `a1fa4fba2bef14629b40582102478c17dd489d95`
-- Latest commit: candidate-level YouTube playback recovery and unavailable-item session handling.
-- This progress file is a local working document. The repository was inspected read-only; this update does not modify GitHub.
+- Latest verified `main`: [`c41f6fac886e14e84aa8e93fa7519ad63d5a5ed8`](https://github.com/VivekA28/ai-doomscroller/tree/c41f6fac886e14e84aa8e93fa7519ad63d5a5ed8)
+- This commit adds path filters to the backend test workflow. Candidate-level playback recovery landed in `a1fa4fba`.
 
 ## Existing capabilities confirmed in source
 
@@ -883,9 +883,9 @@ The final product should feel like:
 - `backend/player/index.html` now presents the player in a responsive 9:16 viewport. This changes the frame, not the source video; landscape videos remain landscape.
 - The IFrame player is a single-video embed. Doomscroller scrolls its own discovered candidate queue; it does not control YouTube's personalized/native Shorts feed.
 
-### Latest candidate-level playback recovery code
+### Candidate-level playback recovery
 
-The latest GitHub commit includes:
+The current source includes:
 
 - `LiveYouTubeAdapter` recognizes explicit YouTube player errors 100, 101 and 150 as item-level unavailability, records the affected IDs and tries the next candidate.
 - Bridge timeouts and other infrastructure failures are still meant to propagate rather than being silently treated as unavailable videos.
@@ -893,53 +893,33 @@ The latest GitHub commit includes:
 - `Agent` syncs the adapter's unavailable IDs into session memory and records the item actually opened if the adapter falls forward.
 - Tests were added in `test_live_youtube_adapter_recovery.py` and `test_unavailable_session_items.py`.
 
-## Validation status — important red CI checkpoint
+## Validation status
 
-An earlier user-reported local run completed **98 tests successfully** after the Shorts detector import/helper fix. That result is useful historical evidence, but it must not be presented as validation of every later commit.
+| Check | Result |
+| --- | --- |
+| GitHub Actions on `c41f6fa` | [Backend tests run #15](https://github.com/VivekA28/ai-doomscroller/actions/runs/46974615591) failed with 3 unavailable-item planner failures out of 111 tests. |
+| Isolated checkout with the planner fix | 6 unavailable-item tests, 11 planner tests and all 111 backend tests passed. These are overlapping runs. |
+| Project owner's local checkout | The owner reported that tests passed after applying the patch. |
+| Live YouTube recovery | Pending. Verify an actual rejected embed and the next eligible item in the visible player. |
+| GitHub Actions with the fix | Pending a push containing the planner fix and a completed workflow run. |
 
-The latest inspected GitHub Actions push workflow for commit `a1fa4fba` is **FAILED**:
+The patch uses `SessionState.is_item_excluded()` in both planners, for candidate filtering and for explicit `OPEN` validation. This covers viewed and unavailable items. `has_seen_item()` still answers whether a video was successfully opened.
 
-- Workflow run: `46957702123` (Backend tests, run 13)
-- Test job: `unit-tests`
-- Total: 111 tests run
-- Failures: 3; the other 108 tests passed
+## Architecture audit completed
 
-The three failures are all in `backend/tests/test_unavailable_session_items.py`:
+The [full architecture audit](https://chatgpt.com/library?file_id=libfile_007c18351de08191bbbeda905aeb41b7&account_id=personal) records the current and target diagrams, module map, session and playback recovery sequences, and reference repository snapshots.
 
-1. `test_local_planner_stops_when_all_candidates_are_unavailable`
-2. `test_planner_filters_seen_and_unavailable_candidates`
-3. `test_planner_rejects_explicit_open_of_unavailable_candidate`
-
-### Root cause found by source/log inspection
-
-`SessionState.is_item_excluded(item_id)` already returns true for both seen and unavailable items. `Agent.execute()` also uses it to block an explicit `OPEN` of excluded IDs. However:
-
-- `LocalPlanner.decide()` still filters candidates with `session.has_seen_item()` only.
-- `Planner._build_input()` still removes only seen candidates.
-- `Planner._parse_action()` still rejects an already-seen target but does not reject an unavailable target.
-
-As a result, the planners can still select an item that the live adapter has already rejected. The agent then blocks the action, or the local planner tries to open a candidate despite all remaining candidates being unavailable. This is the immediate bug to fix before adding Instagram.
+- **Keep the existing agent loop and flat backend.** The CLI starts the session with a topic. The planner selects a structured action, the executor validates it, and the agent dispatches it to the adapter and updates observations and session memory. The YouTube adapter advances Doomscroller's own candidate queue. Keep the visible player and existing provider fallback.
+- **Make adapter capabilities and playback outcomes explicit before adding Instagram.** The planner currently advertises every action, while the agent distinguishes outcomes through adapter attributes and different meanings of `None`. Report the actual opened item and any newly unavailable IDs, including when a later player attempt fails. Preserve the current YouTube behavior through this change.
+- **Move provider-specific error translation to the adapter boundary.** The executor currently imports YouTube error classes. Give it shared categories for unsupported actions, authentication, rate limits and infrastructure failures. Keep individual unavailable-item handling in queue navigation.
+- **Keep discovery evidence and playback separate.** YouTube uses API metadata and heuristics. A public Reel search hit gives a URL and possibly a title or snippet. Embed eligibility is determined during display, and visual/audio understanding remains outside this first integration. Use platform-qualified IDs when a session or store holds both platforms.
+- **Apply reference patterns where they fit.** Adapt injected clocks and serialized session controls from `Gurugokul05/doomscroller` when interactive controls can overlap. Adapt typed HTTP errors and mocked transport tests from `DOOMSCROLLR/npm` for new clients. Defer MCP, external workflow integrations and packaging from the DOOMSCROLLR creator-tool projects. Defer persistence, dashboard expansion and remote streaming until the local session flow is verified.
 
 ## 21. Immediate Next Steps — Work in This Order
 
 ### P0 — Restore a green backend suite
 
-In the local working tree, make the smallest compatible change:
-
-1. In `backend/src/local_planner.py`, filter candidate IDs using `session.is_item_excluded(item_id)` instead of only `has_seen_item()`.
-2. In `backend/src/planner.py`, use `session.is_item_excluded(candidate_id)` in `_build_input()`.
-3. In `backend/src/planner.py`, reject an `OPEN` target when `session.is_item_excluded(value)` is true, with an error message that covers seen **or unavailable** items.
-4. Preserve `has_seen_item()` for places that specifically mean successfully watched; do not change its meaning.
-5. Run the existing unavailable-item tests and the entire backend test suite.
-
-Run from `backend/`:
-
-```bash
-python -m unittest discover -s tests -p 'test_unavailable_session_items.py' -v
-python -m unittest discover -s . -p 'test_*.py' -v
-```
-
-Expected outcome: all 111 tests pass. Do not mark this complete until the user runs the tests or a new GitHub Actions result confirms it.
+Completed locally. The isolated full suite passed all 111 tests, and the project owner reported a passing local run. Track GitHub CI separately after the fix is pushed.
 
 ### P1 — Re-test real YouTube playback recovery
 
@@ -950,11 +930,14 @@ After the offline suite is green:
 3. Verify session memory marks the rejected ID unavailable and the actual opened ID as seen.
 4. Verify a bridge timeout/browser disconnect still surfaces as an infrastructure error.
 5. Re-test the 9:16 player in Firefox and confirm no claim is made that it is the native Shorts feed.
-6. Separately address the previously observed `BrokenPipeError` in `LocalPlayerBridge` response writing if it still occurs; the latest `a1fa4` commit did not modify `local_player_bridge.py`, so the old issue should not be assumed fixed.
+6. Address the previously observed `BrokenPipeError` in `LocalPlayerBridge` response writing if it recurs.
+7. After the live check, the project owner can commit and push the fix. Record the resulting CI run and commit when verified.
 
 ### P2 — Stabilize the shared content contract
 
-Before Instagram code is added, generalize candidate data without breaking YouTube. A future normalized object should carry at least:
+Before Instagram code is added, define adapter capabilities and playback outcomes so the agent can distinguish the actual opened item, an exhausted queue and an infrastructure failure. Carry newly unavailable IDs through a failed playback attempt as well as a successful one. Translate provider-specific errors into shared types before they reach the executor. Add focused tests for those cases and keep the existing YouTube recovery tests green.
+
+Generalize candidate data where the second adapter needs it. A future normalized object should carry at least:
 
 - `platform` (for example `youtube` or `instagram`)
 - `content_id` (platform-scoped stable ID; shortcode for Instagram)
@@ -1157,8 +1140,8 @@ A complete project does **not** require a vector database, custom ranking model 
 
 # 24. Working Rules for the Next Checkpoint
 
-1. Continue from GitHub `main` commit `a1fa4fba2bef14629b40582102478c17dd489d95`; do not recreate completed modules.
-2. Fix the three unavailable-item planner tests before starting Instagram implementation.
+1. The latest verified GitHub `main` is `c41f6fac886e14e84aa8e93fa7519ad63d5a5ed8`. Continue with the locally tested planner fix.
+2. Verify live YouTube recovery and post-fix CI, then complete the adapter and executor contract changes before Instagram implementation.
 3. Preserve YouTube behavior and the existing flat `backend/src` architecture.
 4. Keep GitHub read-only unless the user explicitly asks to change that rule. Apply and test changes locally in VS Code.
 5. Do not describe CI as passing until a fresh run is green.
@@ -1167,5 +1150,5 @@ A complete project does **not** require a vector database, custom ranking model 
 8. Treat Instagram search snippets as weak metadata evidence; do not infer video contents the agent cannot access.
 9. Keep each milestone small, with targeted tests followed by the entire offline suite.
 
-**Immediate next coding task:** fix `is_item_excluded()` filtering in `local_planner.py` and both candidate filtering/OPEN validation paths in `planner.py`, then run the 111-test suite again.
+**Next verification:** Run the live YouTube player. Confirm that an embed failure with error 100, 101 or 150 leads to the next eligible video and that the session records the rejected ID as unavailable and the replacement ID as opened.
 

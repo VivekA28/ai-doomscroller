@@ -145,7 +145,7 @@ Rules:
             candidates = [
                 candidate_id
                 for candidate_id in candidates
-                if not self.session.has_seen_item(candidate_id)
+                if not self.session.is_item_excluded(candidate_id)
             ]
 
         return {
@@ -184,7 +184,9 @@ Rules:
         if action_type == ActionType.OPEN:
             if value not in observation.candidates:
                 raise PlannerError("OPEN target is not present in the candidate list")
-            if self.session is not None and self.session.has_seen_item(value):
-                raise PlannerError("OPEN target has already been viewed in this session")
+            if self.session is not None and self.session.is_item_excluded(value):
+                raise PlannerError(
+                    "OPEN target has already been viewed or is unavailable in this session"
+                )
 
         return AgentAction(type=action_type, value=value)
