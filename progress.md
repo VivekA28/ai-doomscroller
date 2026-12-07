@@ -1006,6 +1006,14 @@ For the selected account type (**personal**) and goal (**explorer**):
 - Show concise agent activity events, current topic, current Reel, discovered topics and session history.
 - Add an explicit platform mode selector; keep the YouTube path independent.
 
+**Local P5 verification**
+
+- P4 baseline `8100fc8` passed all 138 backend tests in [GitHub Actions run #20](https://github.com/VivekA28/ai-doomscroller/actions/runs/47837263717).
+- Start the single-session loopback explorer with `python backend/run_instagram_explorer.py` and open `http://127.0.0.1:8767/`. Search populates the queue, Open requests the selected embed, and Next issues SCROLL. Unavailable IDs persist in session memory. A provider failure preserves the current Reel and the failed queue position for retry.
+- No Brave key was configured. Headless Chrome displayed the fixture discovery label and three candidates for `spaceflight`, with an empty preview until Open. The embeds came from the live Meta endpoint.
+- Open visibly rendered the cover and controls for `C9Mk1snMKCg`. Next skipped the unavailable fixture `C9Mk1snMKCz`, displayed its ID in session memory, and visibly rendered `DChQfcys67c` with its canonical Open on Instagram link. The final Next showed queue exhaustion and preserved the last selection.
+- Six focused offline tests covered queue order, selection gating, unavailable-item skips across searches, discovery and embed-provider failures, retry, and exhaustion. The full local backend suite passed all 144 tests.
+
 ### P6 — Resolve the observation boundary honestly
 
 The official Instagram embed is a display surface, not a documented API for reading the Reel's underlying video/audio. Browser same-origin protections also mean the host page should not assume it can inspect the embed's internal player DOM or frames.
@@ -1164,7 +1172,7 @@ A complete project does **not** require a vector database, custom ranking model 
 
 # 24. Working Rules for the Next Checkpoint
 
-1. The latest verified GitHub `main` baseline is `d3b3a2a` ([GitHub Actions run #18](https://github.com/VivekA28/ai-doomscroller/actions/runs/47822122654), all 120 tests passed).
+1. The latest verified GitHub baseline is `8100fc8` ([GitHub Actions run #20](https://github.com/VivekA28/ai-doomscroller/actions/runs/47837263717), all 138 tests passed).
 2. P3 discovery passed local offline verification. Run the live Brave smoke check when a key is configured.
 3. Preserve YouTube behavior and the existing flat `backend/src` architecture.
 4. Keep GitHub read-only unless the user explicitly asks to change that rule. Apply and test changes locally in VS Code.
@@ -1174,5 +1182,5 @@ A complete project does **not** require a vector database, custom ranking model 
 8. Treat Instagram search snippets as weak metadata evidence; do not infer video contents the agent cannot access.
 9. Keep each milestone small, with targeted tests followed by the entire offline suite.
 
-**Next checkpoint:** Integrate discovery and the official embed preview in P5. The live P3 Brave smoke check still needs a configured key.
+**Next checkpoint:** Verify the P5 explorer with live Brave discovery once a key is configured.
 
