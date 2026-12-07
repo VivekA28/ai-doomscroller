@@ -986,6 +986,15 @@ For the selected account type (**personal**) and goal (**explorer**):
 - Respect the currently documented tokenless limit of 1,000 requests per endpoint per hour; add local caching only after checking the applicable Meta terms and caching rules.
 - Never parse the embed HTML to extract the video, bypass the embed, or infer that the iframe's internal video is readable by our page's JavaScript.
 
+**Local P4 verification**
+
+- Baseline `a7e687f` passed all 130 backend tests in [GitHub Actions run #19](https://github.com/VivekA28/ai-doomscroller/actions/runs/47835023170).
+- Start the loopback preview with `python backend/preview_instagram_reel.py` and open `http://127.0.0.1:8766/`. Submitting a validated Reel URL sends one tokenless request to the [Meta Instagram oEmbed endpoint](https://developers.facebook.com/docs/graph-api/reference/instagram-oembed/). The preview renders the returned markup in an isolated iframe and provides a canonical Open on Instagram link.
+- The smoke test used [Reel `C9Mk1snMKCg`](https://www.instagram.com/reel/C9Mk1snMKCg/), cited in a [published study](https://jcom.sissa.it/article/pubid/JCOM_2506_2026_A08/).
+- **API response.** Meta returned HTTP 200 with JSON, oEmbed version `1.0`, provider `Instagram`, type `rich`, width `658`, and nonempty embed HTML.
+- **Visible browser render.** Headless Chrome visibly rendered the Reel cover, creator header, and Instagram’s Play / Watch on Instagram control. The preview’s canonical Open on Instagram link was also visible. The Instagram script initially left its nested frame at zero content height. The final preview gives it a minimum height inside the sandbox. Playback was outside this smoke test.
+- Eight focused offline tests cover URL validation, selection-only requests, canonicalization, error classification, timeout and malformed responses, and iframe isolation. The full backend suite passed all 138 tests locally.
+
 ### P5 — Build the Instagram Explorer adapter and UI
 
 - Reuse the agent/planner/executor/session architecture.
@@ -1165,5 +1174,5 @@ A complete project does **not** require a vector database, custom ranking model 
 8. Treat Instagram search snippets as weak metadata evidence; do not infer video contents the agent cannot access.
 9. Keep each milestone small, with targeted tests followed by the entire offline suite.
 
-**Next checkpoint:** Run the live P3 smoke check when a Brave key is configured and verify embed eligibility separately in P4.
+**Next checkpoint:** Integrate discovery and the official embed preview in P5. The live P3 Brave smoke check still needs a configured key.
 
