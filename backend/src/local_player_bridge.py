@@ -10,12 +10,12 @@ from __future__ import annotations
 
 import json
 import logging
-import queue
 import re
 import threading
 import time
 import uuid
 import webbrowser
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -42,6 +42,7 @@ class LocalPlayerBridge:
         port: int = 8765,
         *,
         command_timeout: float = 20.0,
+        auto_advance: bool = False,
         player_html_path: str | Path | None = None,
     ) -> None:
         if host != "127.0.0.1":
@@ -54,12 +55,15 @@ class LocalPlayerBridge:
         self.host = host
         self.port = port
         self.command_timeout = command_timeout
+        self.auto_advance = auto_advance
         self.player_html_path = Path(player_html_path) if player_html_path else (
             Path(__file__).resolve().parents[1] / "player" / "index.html"
         )
-        self._commands: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=100)
         self._pending: dict[str, dict[str, Any]] = {}
         self._lock = threading.RLock()
+        self._commands_cond = threading.Condition(self._lock)
+        self._commands: deque[dict[str, Any]] = deque()
+        self._max_commands = 100
         self._status: dict[str, Any] = {
             "connected": False,
             "player_state": "not_ready",
@@ -100,16 +104,18 @@ class LocalPlayerBridge:
 
     def stop(self) -> None:
         """Stop the local HTTP server and release pending callers."""
-        with self._lock:
+        with self._commands_cond:
             server, thread = self._server, self._thread
             self._server = None
             self._thread = None
+            self._commands.clear()
+            self._commands_cond.notify_all()
         if server is not None:
             server.shutdown()
             server.server_close()
         if thread is not None:
             thread.join(timeout=2)
-        with self._lock:
+        with self._commands_cond:
             pending = list(self._pending.values())
             self._pending.clear()
         for item in pending:
@@ -118,6 +124,7 @@ class LocalPlayerBridge:
                 "message": "Local player bridge stopped",
             }
             item["event"].set()
+            item["finished"].set()
 
     def open_video(self, video_id: str, *, timeout: float | None = None) -> dict[str, Any]:
         """Cue a known video in the visible page and await its player event.
@@ -125,7 +132,8 @@ class LocalPlayerBridge:
         The page cues by default, preserving the user's control over playback.
         If the user enables playback in the page, subsequent open commands load
         videos for playback. A successful result means the player reported the
-        video cued or playing; it does not claim that playback definitely began.
+        video cued or playing. In auto-advance mode, also wait for the clip
+        to finish before returning control to the agent.
         """
         self._validate_video_id(video_id)
         return self._dispatch("open", video_id, timeout=timeout)
@@ -145,38 +153,79 @@ class LocalPlayerBridge:
         if self._server is None:
             raise PlayerBridgeError("Player bridge is not running; call start() first")
         command_id = uuid.uuid4().hex
-        pending = {"event": threading.Event(), "result": None}
+        wait_for_end = operation == "open" and self.auto_advance
+        pending = {
+            "event": threading.Event(),
+            "result": None,
+            "finished": threading.Event(),
+            "completion": None,
+            "video_id": video_id,
+        }
         command = {
             "command_id": command_id,
             "operation": operation,
             "video_id": video_id,
         }
-        with self._lock:
+        with self._commands_cond:
             self._pending[command_id] = pending
         try:
-            self._commands.put(command, timeout=1)
-        except queue.Full as exc:
-            with self._lock:
-                self._pending.pop(command_id, None)
-            raise PlayerBridgeError("Player command queue is full") from exc
+            self._enqueue_command(command, timeout=1.0)
 
-        wait_for = self.command_timeout if timeout is None else timeout
-        if not pending["event"].wait(wait_for):
-            with self._lock:
+            wait_for = self.command_timeout if timeout is None else timeout
+            if not pending["event"].wait(wait_for):
+                raise PlayerBridgeError(
+                    "Timed out waiting for the visible YouTube player. "
+                    "Open the local player page and check that it is connected."
+                )
+            result = pending["result"]
+            if not result.get("success"):
+                raise PlayerBridgeError(str(result.get("message", "Player command failed")))
+            if wait_for_end:
+                if not pending["finished"].wait(600):
+                    raise PlayerBridgeError(
+                        "Timed out waiting for the video to finish. Check the visible player."
+                    )
+                completion = pending["completion"]
+                if completion is None:
+                    raise PlayerBridgeError("Local player bridge stopped")
+                if completion["player_state"] == "error":
+                    raise PlayerBridgeError(str(completion.get("message", "Player failed during playback")))
+            return dict(result)
+        finally:
+            with self._commands_cond:
                 self._pending.pop(command_id, None)
-            raise PlayerBridgeError(
-                "Timed out waiting for the visible YouTube player. "
-                "Open the local player page and check that it is connected."
-            )
-        with self._lock:
-            self._pending.pop(command_id, None)
-        result = pending["result"] or {
-            "success": False,
-            "message": "Player command ended without a result",
-        }
-        if not result.get("success"):
-            raise PlayerBridgeError(str(result.get("message", "Player command failed")))
-        return dict(result)
+                self._discard_queued_command_locked(command_id)
+
+    def _enqueue_command(self, command: dict[str, Any], *, timeout: float = 1.0) -> None:
+        deadline = time.monotonic() + timeout
+        with self._commands_cond:
+            while len(self._commands) >= self._max_commands:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise PlayerBridgeError("Player command queue is full")
+                self._commands_cond.wait(remaining)
+            self._commands.append(command)
+            self._commands_cond.notify()
+
+    def _discard_queued_command_locked(self, command_id: str) -> None:
+        kept = deque(cmd for cmd in self._commands if cmd.get("command_id") != command_id)
+        if len(kept) != len(self._commands):
+            self._commands = kept
+            self._commands_cond.notify_all()
+
+    def _next_command(self, *, timeout: float = 8.0) -> dict[str, Any] | None:
+        deadline = time.monotonic() + timeout
+        with self._commands_cond:
+            while not self._commands:
+                if self._server is None:
+                    return None
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return None
+                self._commands_cond.wait(remaining)
+            command = self._commands.popleft()
+            self._commands_cond.notify_all()
+            return command
 
     @staticmethod
     def _validate_video_id(video_id: str) -> None:
@@ -187,17 +236,14 @@ class LocalPlayerBridge:
         """Queue a UI test command. It is not an agent/store validation path."""
         self._validate_video_id(video_id)
         command_id = uuid.uuid4().hex
-        try:
-            self._commands.put(
-                {
-                    "command_id": command_id,
-                    "operation": "open",
-                    "video_id": video_id,
-                },
-                timeout=1,
-            )
-        except queue.Full as exc:
-            raise PlayerBridgeError("Player command queue is full") from exc
+        self._enqueue_command(
+            {
+                "command_id": command_id,
+                "operation": "open",
+                "video_id": video_id,
+            },
+            timeout=1.0,
+        )
         return command_id
 
     def _record_event(self, payload: dict[str, Any]) -> None:
@@ -212,11 +258,23 @@ class LocalPlayerBridge:
                 if key in payload:
                     self._status[key] = payload[key]
             command_id = payload.get("command_id")
-            if payload.get("type") == "command_result" and isinstance(command_id, str):
-                pending = self._pending.get(command_id)
-                if pending is not None:
-                    pending["result"] = dict(payload)
-                    pending["event"].set()
+            pending = self._pending.get(command_id) if isinstance(command_id, str) else None
+            if pending is None:
+                return
+            if pending["video_id"] is not None and payload.get("video_id") != pending["video_id"]:
+                return
+
+            if payload.get("type") == "command_result" and not pending["event"].is_set():
+                pending["result"] = dict(payload)
+                pending["event"].set()
+            elif (
+                self.auto_advance
+                and payload.get("type") == "player_state"
+                and payload.get("player_state") in ("ended", "error")
+                and not pending["finished"].is_set()
+            ):
+                pending["completion"] = dict(payload)
+                pending["finished"].set()
 
     def _make_handler(self):
         bridge = self
@@ -269,10 +327,7 @@ class LocalPlayerBridge:
                     self._send_json(200, bridge.status())
                     return
                 if self.path == "/api/next-command":
-                    try:
-                        command = bridge._commands.get(timeout=8)
-                    except queue.Empty:
-                        command = None
+                    command = bridge._next_command(timeout=8.0)
                     self._send_json(200, {"command": command})
                     return
                 self._send_json(404, {"error": "Not found"})

@@ -56,7 +56,14 @@ def parse_args() -> argparse.Namespace:
         help="auto tries configured free providers then local; default: auto",
     )
     parser.add_argument("--max-steps", type=int, default=8)
-    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument(
+        "--auto-advance", action="store_true",
+        help="wait for each video to end before choosing the next action",
+    )
+    parser.add_argument(
+        "--port", type=int, default=0,
+        help="loopback port to bind (default: 0 for an OS-assigned port)",
+    )
     args = parser.parse_args()
     if not 1 <= args.max_steps <= 50:
         parser.error("--max-steps must be between 1 and 50")
@@ -79,7 +86,7 @@ def main() -> int:
         print("No topic entered; exiting without starting the player.")
         return 2
 
-    bridge = LocalPlayerBridge(port=args.port)
+    bridge = LocalPlayerBridge(port=args.port, auto_advance=args.auto_advance)
     try:
         player_url = bridge.start()
         print(f"Visible player: {player_url}")
@@ -99,6 +106,8 @@ def main() -> int:
         print("LLM order: Gemini -> Groq -> OpenRouter free -> local planner.")
         print("A provider is skipped for this run after quota/auth/model errors.")
         print("Playback may require clicking Play in the visible browser.")
+        if args.auto_advance:
+            print("Click Enable playback for this session. The agent waits for each video to finish.")
 
         agent.run(
             planner,

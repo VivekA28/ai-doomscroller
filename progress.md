@@ -655,7 +655,7 @@ Status markers: `[x]` implemented/verified, `[-]` partially implemented or needs
 - [x] `PlatformAdapter` interface and deterministic `ActionExecutor`.
 - [x] In-memory `SessionState`, action history, searched topics, seen IDs, and discovered topics.
 - [x] Structured action validation and planner output validation.
-- [-] Error classification and recovery exist, but the latest unavailable-item planner filtering has three failing CI tests and must be fixed.
+- [-] Error classification, unavailable-item planner filtering, and item-level recovery pass locally (113 tests); GitHub Actions still reflects the pre-fix commit until pushed.
 - [ ] Durable session persistence and restart/resume from saved state.
 - [ ] Agent-level pause/resume controls and user-configurable stopping policies.
 
@@ -664,9 +664,10 @@ Status markers: `[x]` implemented/verified, `[-]` partially implemented or needs
 - [x] YouTube Data API discovery and metadata enrichment.
 - [x] YouTube short-form candidate heuristic and topic-relevance filtering.
 - [x] YouTube `LiveYouTubeAdapter` and local IFrame player bridge.
-- [-] Candidate-level recovery for YouTube player errors 100/101/150 is present in the latest GitHub commit; its new planner/session tests currently expose three failures.
+- [x] Candidate-level recovery for YouTube player errors 100/101/150 passes locally (unit tests and real-iframe error 150 smoke test); post-fix GitHub CI remains pending.
 - [-] 9:16 YouTube player viewport exists; it does not turn landscape video into a Short or reproduce YouTube's native Shorts feed.
-- [ ] Complete post-recovery YouTube CI and real-browser validation.
+- [x] Real YouTube browser validation for playback, auto-advance, and embed recovery completed locally.
+- [ ] Complete post-fix GitHub Actions CI verification after pushing.
 - [ ] Platform-neutral content candidate model (preserve existing YouTube compatibility).
 - [ ] Instagram public Reel discovery adapter using Brave Web Search API.
 - [ ] Instagram official Meta oEmbed display adapter.
@@ -719,10 +720,10 @@ Status markers: `[x]` implemented/verified, `[-]` partially implemented or needs
 ## Phase 9 — Evaluation and reliability
 
 - [x] Offline unit tests for the agent, planner, adapters, quota and provider fallback.
-- [x] Planner fix passed all 111 backend tests in an isolated checkout. The project owner also reported a passing local run.
+- [x] Full local backend suite passed all 113 tests (including planner, auto-advance, and timed-out bridge command tests).
 - [x] Architecture audit completed against the repository and the reference projects.
-- [ ] Green GitHub CI on a commit containing the planner fix.
-- [ ] Real YouTube browser validation after the recovery fix.
+- [x] Real YouTube browser validation for playback, auto-advance, and error 150 recovery passed locally.
+- [ ] Green GitHub CI on a commit containing the planner, player, and bridge fixes.
 - [ ] Instagram discovery and oEmbed smoke tests using eligible public posts.
 - [ ] Evaluation for relevance, novelty, duplicates, exploration quality, latency, quotas, failures and user satisfaction.
 
@@ -880,6 +881,8 @@ The final product should feel like:
 - `short_detector.py` supplies a duration/date heuristic. The API data currently used does not reveal aspect ratio, so candidates must not be labelled as confirmed Shorts solely from this heuristic.
 - `topic_relevance.py` contains a deterministic automotive profile; unsupported topic profiles currently do not receive equally strong domain-specific filtering.
 - `LiveYouTubeAdapter` connects discovered candidates to the official YouTube IFrame Player API through `LocalPlayerBridge`.
+- `run_live_agent.py` defaults `--port` to `0` (OS-assigned loopback port, preserving explicit `--port` values and printing the bound URL), and supports `--auto-advance`.
+- `LocalPlayerBridge` discards agent commands that time out before a browser claims them, while preserving valid agent commands and `/api/manual-open`.
 - `backend/player/index.html` now presents the player in a responsive 9:16 viewport. This changes the frame, not the source video; landscape videos remain landscape.
 - The IFrame player is a single-video embed. Doomscroller scrolls its own discovered candidate queue; it does not control YouTube's personalized/native Shorts feed.
 
@@ -891,17 +894,18 @@ The current source includes:
 - Bridge timeouts and other infrastructure failures are still meant to propagate rather than being silently treated as unavailable videos.
 - `SessionState` stores unavailable IDs separately from successfully viewed IDs.
 - `Agent` syncs the adapter's unavailable IDs into session memory and records the item actually opened if the adapter falls forward.
-- Tests were added in `test_live_youtube_adapter_recovery.py` and `test_unavailable_session_items.py`.
+- Tests were added in `test_live_youtube_adapter_recovery.py`, `test_unavailable_session_items.py`, and `test_local_player_bridge.py` (including auto-advance and timed-out command disposal).
 
 ## Validation status
 
 | Check | Result |
 | --- | --- |
 | GitHub Actions on `c41f6fa` | [Backend tests run #15](https://github.com/VivekA28/ai-doomscroller/actions/runs/46974615591) failed with 3 unavailable-item planner failures out of 111 tests. |
-| Isolated checkout with the planner fix | 6 unavailable-item tests, 11 planner tests and all 111 backend tests passed. These are overlapping runs. |
-| Project owner's local checkout | The owner reported that tests passed after applying the patch. |
-| Live YouTube recovery | Pending. Verify an actual rejected embed and the next eligible item in the visible player. |
-| GitHub Actions with the fix | Pending a push containing the planner fix and a completed workflow run. |
+| Full local backend suite | Passed all 113 tests locally via `python -m unittest discover -s . -p 'test_*.py' -v` (including planner, auto-advance, and timed-out bridge command tests). |
+| Live playback & auto-advance | Passed locally in a single-tab `jdm` run: `56xsJFPC9GM` started automatically after `uKT6mEECzAE` finished. |
+| Live YouTube embed recovery | Passed locally: real YouTube iframe returned error `150` for `_dPO-MG5hDA`; Doomscroller skipped it, played `1ESey6A7Ax8` to the end, and recorded `_dPO-MG5hDA` as unavailable and `1ESey6A7Ax8` as seen. |
+| Runner port & bridge timeout guards | Verified locally: `run_live_agent.py` defaults to `--port 0` (OS-assigned loopback port) and `LocalPlayerBridge` discards timed-out agent commands before a late browser claims them. |
+| GitHub Actions with the fixes | Pending a push containing the local fixes and a completed green workflow run. |
 
 The patch uses `SessionState.is_item_excluded()` in both planners, for candidate filtering and for explicit `OPEN` validation. This covers viewed and unavailable items. `has_seen_item()` still answers whether a video was successfully opened.
 
@@ -919,23 +923,20 @@ The [full architecture audit](https://chatgpt.com/library?file_id=libfile_007c18
 
 ### P0 — Restore a green backend suite
 
-Completed locally. The isolated full suite passed all 111 tests, and the project owner reported a passing local run. Track GitHub CI separately after the fix is pushed.
+Completed locally. The full local suite passed all 113 tests (`python -m unittest discover -s . -p 'test_*.py' -v`). Post-fix GitHub Actions CI verification remains pending until pushed.
 
 ### P1 — Re-test real YouTube playback recovery
 
-After the offline suite is green:
+**Local YouTube verification checkpoint complete.** Verified locally:
 
-1. Run the live agent using the existing runner.
-2. Verify a candidate returning error 100/101/150 is skipped and the next eligible candidate is opened.
-3. Verify session memory marks the rejected ID unavailable and the actual opened ID as seen.
-4. Verify a bridge timeout/browser disconnect still surfaces as an infrastructure error.
-5. Re-test the 9:16 player in Firefox and confirm no claim is made that it is the native Shorts feed.
-6. Address the previously observed `BrokenPipeError` in `LocalPlayerBridge` response writing if it recurs.
-7. After the live check, the project owner can commit and push the fix. Record the resulting CI run and commit when verified.
+1. Live playback and auto-advance passed in a single-tab `jdm` run (`56xsJFPC9GM` started automatically after `uKT6mEECzAE` finished).
+2. Live embed recovery passed with the real YouTube iframe: error `150` on `_dPO-MG5hDA` was skipped, `1ESey6A7Ax8` played to completion, and session memory recorded `_dPO-MG5hDA` as unavailable and `1ESey6A7Ax8` as seen.
+3. `run_live_agent.py` defaults to `--port 0` (OS-assigned loopback port while preserving explicit `--port` values and printing the bound URL), and `LocalPlayerBridge` discards agent commands that time out before a browser claims them.
+4. Remaining post-check step: commit and push the local fixes when ready, then verify a green GitHub Actions CI run.
 
-### P2 — Stabilize the shared content contract
+### P2 — Stabilize the shared content contract (Next implementation task after green CI)
 
-Before Instagram code is added, define adapter capabilities and playback outcomes so the agent can distinguish the actual opened item, an exhausted queue and an infrastructure failure. Carry newly unavailable IDs through a failed playback attempt as well as a successful one. Translate provider-specific errors into shared types before they reach the executor. Add focused tests for those cases and keep the existing YouTube recovery tests green.
+After post-fix GitHub Actions CI is green and before Instagram code is added, define shared adapter capabilities, playback outcomes, and error types so the agent can distinguish the actual opened item, an exhausted queue and an infrastructure failure. Carry newly unavailable IDs through a failed playback attempt as well as a successful one. Translate provider-specific errors into shared types before they reach the executor. Add focused tests for those cases and keep the existing YouTube recovery tests green.
 
 Generalize candidate data where the second adapter needs it. A future normalized object should carry at least:
 
@@ -1140,8 +1141,8 @@ A complete project does **not** require a vector database, custom ranking model 
 
 # 24. Working Rules for the Next Checkpoint
 
-1. The latest verified GitHub `main` is `c41f6fac886e14e84aa8e93fa7519ad63d5a5ed8`. Continue with the locally tested planner fix.
-2. Verify live YouTube recovery and post-fix CI, then complete the adapter and executor contract changes before Instagram implementation.
+1. The latest verified GitHub `main` is `c41f6fac886e14e84aa8e93fa7519ad63d5a5ed8`. The local YouTube verification checkpoint is complete (113 passing backend tests, live playback/auto-advance, real error 150 embed recovery, `--port 0` default, and timed-out command disposal).
+2. Verify post-fix GitHub Actions CI once pushed, then complete the next implementation task: define shared adapter capabilities, playback outcomes, and error types before Instagram implementation.
 3. Preserve YouTube behavior and the existing flat `backend/src` architecture.
 4. Keep GitHub read-only unless the user explicitly asks to change that rule. Apply and test changes locally in VS Code.
 5. Do not describe CI as passing until a fresh run is green.
@@ -1150,5 +1151,5 @@ A complete project does **not** require a vector database, custom ranking model 
 8. Treat Instagram search snippets as weak metadata evidence; do not infer video contents the agent cannot access.
 9. Keep each milestone small, with targeted tests followed by the entire offline suite.
 
-**Next verification:** Run the live YouTube player. Confirm that an embed failure with error 100, 101 or 150 leads to the next eligible video and that the session records the rejected ID as unavailable and the replacement ID as opened.
+**Next checkpoint:** Push the local fixes when ready and verify a green post-fix GitHub Actions CI run, then define shared adapter capabilities, playback outcomes, and error types before adding Instagram.
 

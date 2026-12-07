@@ -128,9 +128,10 @@
     let playerReady = false;
     let polling = false;
     let playbackEnabled = false;
-    const DEFAULT_VIDEO_ID = 'M7lc1UVf-VE';
-    let currentVideoId = DEFAULT_VIDEO_ID;
+    let currentVideoId = null;
     let pendingCommandId = null;
+    let activeCommandId = null;
+    let activeVideoPlayed = false;
 
     async function postEvent(payload) {
       try {
@@ -158,10 +159,17 @@
       updateState(state);
       let currentTime = 0;
       try { currentTime = player && player.getCurrentTime ? player.getCurrentTime() : 0; } catch (_) {}
-      postEvent({
-        type: 'player_state', video_id: currentVideoId,
-        player_state: stateName(state), current_time: currentTime
-      });
+      if (state === YT.PlayerState.PLAYING || state === YT.PlayerState.ENDED) {
+        const actualVideoId = new URL(player.getVideoUrl(), window.location.href).searchParams.get('v');
+        if (actualVideoId !== currentVideoId) return;
+        if (state === YT.PlayerState.PLAYING) activeVideoPlayed = true;
+      }
+      if (state !== YT.PlayerState.ENDED || activeVideoPlayed) {
+        postEvent({
+          type: 'player_state', video_id: currentVideoId, command_id: activeCommandId,
+          player_state: stateName(state), current_time: currentTime
+        });
+      }
       if (pendingCommandId && (state === 5 || state === 1)) {
         const commandId = pendingCommandId;
         pendingCommandId = null;
@@ -175,8 +183,7 @@
 
     function onPlayerReady() {
       playerReady = true;
-      updateState(-1, `Player ready. Test video ${DEFAULT_VIDEO_ID} is loaded; cue another video below.`);
-      pollCommands();
+      if (pendingCommandId) loadCurrentVideo();
     }
 
     function onPlayerStateChange(event) { reportPlayerState(event.data); }
@@ -202,27 +209,52 @@
           video_id: currentVideoId, player_state: 'error', message
         });
       }
-      postEvent({ type: 'player_state', video_id: currentVideoId, player_state: 'error', message });
+      postEvent({
+        type: 'player_state', video_id: currentVideoId, command_id: activeCommandId,
+        player_state: 'error', message
+      });
+    }
+
+    function onAutoplayBlocked() {
+      el('player-message').textContent = 'Browser blocked automatic playback. Press Play in the video to continue.';
+      // A blocked load may never acknowledge the bridge command. Cue it so the
+      // visible player can accept a manual Play click.
+      if (pendingCommandId) player.cueVideoById(currentVideoId);
+    }
+
+    function createPlayer() {
+      player = new YT.Player('player', {
+        width: 405, height: 720,
+        videoId: currentVideoId,
+        playerVars: { controls: 1, autoplay: 0, enablejsapi: 1, playsinline: 1, origin: window.location.origin, rel: 0 },
+        events: {
+          onReady: onPlayerReady, onStateChange: onPlayerStateChange,
+          onError: onPlayerError, onAutoplayBlocked
+        }
+      });
     }
 
     window.onYouTubeIframeAPIReady = function () {
-      player = new YT.Player('player', {
-        width: 405, height: 720,
-        videoId: DEFAULT_VIDEO_ID,
-        playerVars: { controls: 1, autoplay: 0, enablejsapi: 1, playsinline: 1, origin: window.location.origin, rel: 0 },
-        events: { onReady: onPlayerReady, onStateChange: onPlayerStateChange, onError: onPlayerError }
-      });
+      el('player-message').textContent = 'Waiting for the agent to select a video…';
+      pollCommands();
     };
+
+    function loadCurrentVideo() {
+      if (playbackEnabled) player.loadVideoById(currentVideoId);
+      else player.cueVideoById(currentVideoId);
+    }
 
     async function executeCommand(command) {
       if (!command || !command.command_id) return;
       if (command.operation === 'open') {
         currentVideoId = command.video_id;
         pendingCommandId = command.command_id;
+        activeCommandId = command.command_id;
+        activeVideoPlayed = false;
         el('player-message').textContent = `Loading video ${currentVideoId}…`;
         try {
-          if (playbackEnabled) player.loadVideoById(currentVideoId);
-          else player.cueVideoById(currentVideoId);
+          if (playerReady) loadCurrentVideo();
+          else if (!player) createPlayer();
         } catch (error) {
           const commandId = pendingCommandId;
           pendingCommandId = null;
@@ -231,7 +263,9 @@
         return;
       }
       if (command.operation === 'stop') {
-        player.stopVideo();
+        activeCommandId = null;
+        activeVideoPlayed = false;
+        if (playerReady) player.stopVideo();
         postEvent({ type: 'command_result', command_id: command.command_id, success: true, message: 'Player stop requested', video_id: currentVideoId, player_state: 'stopped' });
         return;
       }
@@ -241,7 +275,7 @@
     async function pollCommands() {
       if (polling) return;
       polling = true;
-      while (playerReady) {
+      while (polling) {
         try {
           const response = await fetch('/api/next-command', { cache: 'no-store' });
           if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -252,7 +286,6 @@
           await new Promise(resolve => setTimeout(resolve, 1000));
         }
       }
-      polling = false;
     }
 
     el('manual-form').addEventListener('submit', async (event) => {
@@ -278,7 +311,9 @@
     el('enable-playback').addEventListener('click', () => {
       playbackEnabled = true;
       el('enable-playback').textContent = 'Playback enabled for this session';
-      el('player-message').textContent = 'Playback enabled. Browser policy may still require a Play click in the player.';
+      el('player-message').textContent = currentVideoId
+        ? 'Playback enabled. If needed, press Play in the video.'
+        : 'Playback enabled. Waiting for the agent to select a video…';
       try {
         if (player && player.getPlayerState && player.getPlayerState() === YT.PlayerState.CUED) player.playVideo();
       } catch (_) {}
