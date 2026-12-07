@@ -2,7 +2,12 @@ from src.agent_action import ActionType, AgentAction
 from src.agent_state import AgentState
 from src.executor import ActionExecutor
 from src.observation import Observation
-from src.platform_adapter import PlatformAdapter
+from src.platform_adapter import (
+    AdapterInfrastructureError,
+    PlatformAdapter,
+    PlaybackOutcome,
+    PlaybackStatus,
+)
 from src.planner import PlannerError
 from src.session_state import SessionState
 
@@ -114,21 +119,68 @@ class Agent:
             current_item_id=current_item_id,
             candidates=candidates,
             metadata=metadata,
+            available_actions=self._available_actions(),
         )
         self.last_observation = observation
         return observation
+
+    def _available_actions(self) -> list[str]:
+        capabilities = getattr(self.adapter, "capabilities", None)
+        if capabilities is not None:
+            return capabilities.available_action_names()
+        return [action.value for action in ActionType]
 
     def _ensure_session(self, goal: str) -> None:
         if self.session is None:
             self.session = SessionState(goal=goal)
 
-    def _sync_unavailable_items(self) -> None:
+    def _sync_unavailable_items(
+        self, extra_ids: tuple[str, ...] | frozenset[str] = ()
+    ) -> None:
         """Copy live-adapter rejects into session memory for planner filtering."""
         if self.session is None:
             return
-        unavailable = getattr(self.adapter, "unavailable_item_ids", ())
+        unavailable = set(getattr(self.adapter, "unavailable_item_ids", ()))
+        unavailable.update(extra_ids)
         for item_id in unavailable:
             self.session.record_unavailable_item(item_id)
+
+    def _apply_playback_outcome(
+        self,
+        outcome: PlaybackOutcome,
+        *,
+        fallback_item_id: str | None | object = _UNSET,
+        empty_metadata: dict | None | object = _UNSET,
+    ) -> tuple[str | None | object, dict | None | object]:
+        """Record newly unavailable/opened items and propagate platform failures."""
+        self._sync_unavailable_items(outcome.unavailable_item_ids)
+        if outcome.status == PlaybackStatus.PLATFORM_FAILURE:
+            if outcome.error is not None:
+                raise outcome.error
+            raise AdapterInfrastructureError(
+                outcome.message or "Platform playback failure"
+            )
+        if outcome.status == PlaybackStatus.OPENED:
+            if outcome.item is not None:
+                actual_item_id = outcome.item.video_id
+                if self.session is not None:
+                    self.session.record_item(actual_item_id)
+                return actual_item_id, {
+                    "item": self._candidate_metadata(outcome.item),
+                    "playback_status": outcome.status.value,
+                }
+            if (
+                fallback_item_id is not self._UNSET
+                and isinstance(fallback_item_id, str)
+                and self.session is not None
+            ):
+                self.session.record_item(fallback_item_id)
+            return fallback_item_id, empty_metadata
+
+        # QUEUE_EXHAUSTED: preserve the adapter's real current item without
+        # marking the requested target as seen.
+        current_item_id = getattr(self.adapter, "current_item_id", None)
+        return current_item_id, {"playback_status": outcome.status.value}
 
     @staticmethod
     def _candidate_metadata(candidate) -> dict:
@@ -164,19 +216,23 @@ class Agent:
                     f"Invalid transition for BACK: {self.state.value} -> back"
                 )
             try:
-                restored = self.adapter.back()
-            finally:
+                outcome = self.adapter.back_with_outcome()
+                current_id, metadata = self._apply_playback_outcome(
+                    outcome,
+                    fallback_item_id=getattr(self.adapter, "current_item_id", None),
+                )
+            except Exception:
                 self._sync_unavailable_items()
+                raise
             if self.session is not None:
                 self.session.record_action(action)
             self.transition(AgentState.OBSERVE)
-            if restored is None:
-                current_id = getattr(self.adapter, "current_item_id", None)
+            if metadata is self._UNSET:
                 self._create_observation(current_item_id=current_id, preserve=True)
             else:
                 self._create_observation(
-                    current_item_id=restored.video_id,
-                    metadata={"item": self._candidate_metadata(restored)},
+                    current_item_id=current_id,
+                    metadata=metadata,
                     preserve=True,
                 )
             return
@@ -221,26 +277,16 @@ class Agent:
             )
 
         elif action.type == ActionType.OPEN:
-            opened = self.adapter.open(action.value)
-            self._sync_unavailable_items()
-            if opened is not None:
-                # A live adapter may have skipped the requested ID and opened
-                # another candidate. Record the item the player actually opened.
-                actual_item_id = opened.video_id
-                self.session.record_item(actual_item_id)
-                metadata = {"item": self._candidate_metadata(opened)}
-                current_item_id = actual_item_id
-            elif hasattr(self.adapter, "unavailable_item_ids"):
-                # No playable candidate was found. Preserve the adapter's real
-                # current item (which may be None on the first attempted open).
-                metadata = self._UNSET
-                current_item_id = getattr(self.adapter, "current_item_id", None)
-            else:
-                # Preserve compatibility with metadata-only adapters that
-                # historically return None after a successful OPEN operation.
-                self.session.record_item(action.value)
-                metadata = None
-                current_item_id = action.value
+            try:
+                outcome = self.adapter.open_with_outcome(action.value)
+                current_item_id, metadata = self._apply_playback_outcome(
+                    outcome,
+                    fallback_item_id=action.value,
+                    empty_metadata=None,
+                )
+            except Exception:
+                self._sync_unavailable_items()
+                raise
 
             self.transition(AgentState.OBSERVE)
             if metadata is self._UNSET:
@@ -256,23 +302,26 @@ class Agent:
                 )
 
         elif action.type == ActionType.SCROLL:
-            advanced = self.adapter.scroll()
-            self._sync_unavailable_items()
-            if advanced is not None:
-                self.session.record_item(advanced.video_id)
+            try:
+                outcome = self.adapter.scroll_with_outcome()
+                current_item_id, metadata = self._apply_playback_outcome(
+                    outcome,
+                    fallback_item_id=self._UNSET,
+                    empty_metadata=self._UNSET,
+                )
+            except Exception:
+                self._sync_unavailable_items()
+                raise
             self.transition(AgentState.OBSERVE)
-            if advanced is None and hasattr(self.adapter, "unavailable_item_ids"):
+            if metadata is self._UNSET:
                 self._create_observation(
-                    current_item_id=getattr(self.adapter, "current_item_id", None),
+                    current_item_id=current_item_id,
                     preserve=True,
                 )
-            elif advanced is None:
-                # Existing mock/metadata-only adapters can still return None.
-                self._create_observation(preserve=True)
             else:
                 self._create_observation(
-                    current_item_id=advanced.video_id,
-                    metadata={"item": self._candidate_metadata(advanced)},
+                    current_item_id=current_item_id,
+                    metadata=metadata,
                     preserve=True,
                 )
 

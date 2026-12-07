@@ -7,12 +7,12 @@ from typing import Any, Callable
 from src.agent_action import ActionType, AgentAction
 from src.agent_state import AgentState
 from src.observation import Observation
-from src.platform_adapter import UnsupportedOperationError
-from src.quota import QuotaExceededError
-from src.youtube_client import (
-    YouTubeAPIError,
-    YouTubeAuthenticationError,
-    YouTubeRateLimitError,
+from src.platform_adapter import (
+    AdapterAuthenticationError,
+    AdapterInfrastructureError,
+    AdapterRateLimitError,
+    PlatformAdapterError,
+    UnsupportedOperationError,
 )
 
 logger = logging.getLogger(__name__)
@@ -32,6 +32,10 @@ class AuthenticationRequiredError(ExecutionError):
 
 class RateLimitedError(ExecutionError):
     """Raised when an upstream service refuses further requests due to limits."""
+
+
+class InfrastructureError(ExecutionError):
+    """Raised when a transport, player bridge, or upstream service fails."""
 
 
 @dataclass(frozen=True)
@@ -76,15 +80,13 @@ class ActionExecutor:
             self.agent.execute(action)
         except UnsupportedOperationError as exc:
             return self._failure(action, UnsupportedActionError(str(exc)))
-        except QuotaExceededError as exc:
-            return self._failure(action, RateLimitedError(str(exc)))
-        except YouTubeAuthenticationError as exc:
+        except AdapterAuthenticationError as exc:
             return self._failure(action, AuthenticationRequiredError(str(exc)))
-        except YouTubeRateLimitError as exc:
+        except AdapterRateLimitError as exc:
             return self._failure(action, RateLimitedError(str(exc)))
-        except YouTubeAPIError as exc:
-            return self._failure(action, ExecutionError(str(exc)))
-        except (TimeoutError, ConnectionError) as exc:
+        except (AdapterInfrastructureError, TimeoutError, ConnectionError) as exc:
+            return self._failure(action, InfrastructureError(str(exc)))
+        except PlatformAdapterError as exc:
             return self._failure(action, ExecutionError(str(exc)))
         except Exception as exc:
             # Keep failures at the execution boundary: a failed action must not

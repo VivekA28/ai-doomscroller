@@ -10,11 +10,30 @@ import re
 
 from src.local_player_bridge import PlayerBridgeError
 from src.models import VideoCandidate
-from src.platform_adapter import PlatformAdapter, UnsupportedOperationError
+from src.platform_adapter import (
+    AdapterCapabilities,
+    AdapterInfrastructureError,
+    PlatformAdapter,
+    PlatformAdapterError,
+    PlaybackOutcome,
+    PlaybackStatus,
+    UnsupportedOperationError,
+)
+from src.youtube_adapter import call_with_youtube_error_translation
 
 
 _EMBED_UNAVAILABLE_ERROR_RE = re.compile(
     r"\bYouTube player error\s+(100|101|150)\b", re.IGNORECASE
+)
+
+_LIVE_YOUTUBE_CAPABILITIES = AdapterCapabilities(
+    can_search=True,
+    can_open=True,
+    can_scroll=True,
+    can_back=True,
+    can_explore=True,
+    can_wait=True,
+    has_live_playback=True,
 )
 
 
@@ -23,7 +42,8 @@ class LiveYouTubeAdapter(PlatformAdapter):
 
     Known video-level failures (removed/private videos and embeds disallowed
     by the owner) are remembered and skipped. Timeouts, disconnected browsers,
-    and other bridge failures still propagate as infrastructure errors.
+    and other bridge failures are surfaced as shared infrastructure failures
+    while preserving any newly discovered unavailable IDs.
     """
 
     def __init__(self, discovery: PlatformAdapter, bridge) -> None:
@@ -37,6 +57,11 @@ class LiveYouTubeAdapter(PlatformAdapter):
         self._current_id: str | None = None
 
     @property
+    def capabilities(self) -> AdapterCapabilities:
+        """Declare operations supported by the live YouTube player adapter."""
+        return _LIVE_YOUTUBE_CAPABILITIES
+
+    @property
     def current_item_id(self) -> str | None:
         """The last candidate acknowledged by the visible player."""
         return self._current_id
@@ -48,12 +73,22 @@ class LiveYouTubeAdapter(PlatformAdapter):
 
     def search(self, query: str) -> list[VideoCandidate]:
         """Delegate search and cache candidates for validated navigation."""
-        candidates = self.discovery.search(query)
+        candidates = call_with_youtube_error_translation(
+            lambda: self.discovery.search(query)
+        )
         for candidate in candidates:
             self._known[candidate.video_id] = candidate
             if candidate.video_id not in self._feed_ids:
                 self._feed_ids.append(candidate.video_id)
         return candidates
+
+    def open_with_outcome(self, item_id: str) -> PlaybackOutcome:
+        """Open the requested item and return a typed PlaybackOutcome."""
+        if item_id not in self._known:
+            raise ValueError(
+                f"Video is not a known candidate in this session: {item_id}"
+            )
+        return self._try_open_outcome_from(item_id)
 
     def open(self, item_id: str) -> VideoCandidate | None:
         """Open the requested item, falling forward to another playable item.
@@ -61,14 +96,10 @@ class LiveYouTubeAdapter(PlatformAdapter):
         Returns ``None`` when every candidate in this session is either already
         viewed or explicitly rejected by the embedded player.
         """
-        if item_id not in self._known:
-            raise ValueError(
-                f"Video is not a known candidate in this session: {item_id}"
-            )
-        return self._try_open_from(item_id)
+        return self._unwrap_outcome(self.open_with_outcome(item_id))
 
-    def scroll(self) -> VideoCandidate | None:
-        """Advance to the next unseen, available candidate in the local feed."""
+    def scroll_with_outcome(self) -> PlaybackOutcome:
+        """Advance to the next unseen, available candidate and report outcome."""
         if not self._feed_ids:
             raise UnsupportedOperationError(
                 "No candidates are available; SEARCH for a topic first."
@@ -81,15 +112,20 @@ class LiveYouTubeAdapter(PlatformAdapter):
         else:
             start_id = self._feed_ids[0]
 
-        opened = self._try_open_from(start_id)
-        if opened is None and not self._unavailable_ids:
+        outcome = self._try_open_outcome_from(start_id)
+        if outcome.status == PlaybackStatus.QUEUE_EXHAUSTED and not self._unavailable_ids:
             raise UnsupportedOperationError(
                 "No unseen candidates remain. SEARCH or EXPLORE another topic."
             )
-        return opened
+        return outcome
 
-    def back(self) -> VideoCandidate:
-        """Return to the previous playable video in navigation history."""
+    def scroll(self) -> VideoCandidate | None:
+        """Advance to the next unseen, available candidate in the local feed."""
+        return self._unwrap_outcome(self.scroll_with_outcome())
+
+    def back_with_outcome(self) -> PlaybackOutcome:
+        """Return to the previous playable video and report a typed outcome."""
+        newly_unavailable: set[str] = set()
         while self._back_stack:
             previous_id = self._back_stack.pop()
             candidate = self._known.get(previous_id)
@@ -97,17 +133,43 @@ class LiveYouTubeAdapter(PlatformAdapter):
                 continue
             try:
                 self.bridge.open_video(previous_id)
-            except PlayerBridgeError as exc:
+            except Exception as exc:
                 if self._is_video_unavailable_error(exc):
                     self._unavailable_ids.add(previous_id)
+                    newly_unavailable.add(previous_id)
                     continue
-                raise
+                translated = self._translate_bridge_error(exc)
+                return PlaybackOutcome(
+                    status=PlaybackStatus.PLATFORM_FAILURE,
+                    unavailable_item_ids=frozenset(newly_unavailable),
+                    error=translated,
+                    message=str(translated),
+                )
             self._current_id = previous_id
             self._viewed_ids.add(previous_id)
-            return candidate
-        raise UnsupportedOperationError(
+            return PlaybackOutcome(
+                status=PlaybackStatus.OPENED,
+                item=candidate,
+                unavailable_item_ids=frozenset(newly_unavailable),
+            )
+        error = UnsupportedOperationError(
             "There is no previous playable video in this session's history."
         )
+        return PlaybackOutcome(
+            status=PlaybackStatus.PLATFORM_FAILURE,
+            unavailable_item_ids=frozenset(newly_unavailable),
+            error=error,
+            message=str(error),
+        )
+
+    def back(self) -> VideoCandidate:
+        """Return to the previous playable video in navigation history."""
+        outcome = self.back_with_outcome()
+        if outcome.status == PlaybackStatus.PLATFORM_FAILURE:
+            assert outcome.error is not None
+            raise outcome.error
+        assert outcome.item is not None
+        return outcome.item
 
     def wait(self) -> None:
         """No platform operation is needed for a planner WAIT action."""
@@ -115,7 +177,10 @@ class LiveYouTubeAdapter(PlatformAdapter):
 
     def stop_playback(self) -> None:
         """Stop actual playback in the visible player."""
-        self.bridge.stop_playback()
+        try:
+            self.bridge.stop_playback()
+        except Exception as exc:
+            raise self._translate_bridge_error(exc) from exc
 
     @staticmethod
     def _is_video_unavailable_error(error: BaseException) -> bool:
@@ -126,12 +191,34 @@ class LiveYouTubeAdapter(PlatformAdapter):
         """
         return bool(_EMBED_UNAVAILABLE_ERROR_RE.search(str(error)))
 
-    def _try_open_from(self, start_id: str) -> VideoCandidate | None:
-        if start_id not in self._feed_ids:
+    @staticmethod
+    def _translate_bridge_error(error: Exception) -> PlatformAdapterError:
+        """Translate bridge/runtime exceptions to shared adapter categories."""
+        if isinstance(error, PlatformAdapterError):
+            return error
+        translated = AdapterInfrastructureError(str(error))
+        translated.__cause__ = error
+        return translated
+
+    @staticmethod
+    def _unwrap_outcome(outcome: PlaybackOutcome) -> VideoCandidate | None:
+        if outcome.status == PlaybackStatus.PLATFORM_FAILURE:
+            assert outcome.error is not None
+            raise outcome.error
+        if outcome.status == PlaybackStatus.QUEUE_EXHAUSTED:
             return None
+        return outcome.item
+
+    def _try_open_outcome_from(self, start_id: str) -> PlaybackOutcome:
+        if start_id not in self._feed_ids:
+            return PlaybackOutcome(
+                status=PlaybackStatus.QUEUE_EXHAUSTED,
+                message="Requested candidate is not in this session's feed.",
+            )
 
         start_index = self._feed_ids.index(start_id)
         ordered_ids = self._feed_ids[start_index:] + self._feed_ids[:start_index]
+        newly_unavailable: set[str] = set()
 
         for candidate_id in ordered_ids:
             if (
@@ -143,14 +230,29 @@ class LiveYouTubeAdapter(PlatformAdapter):
             candidate = self._known[candidate_id]
             try:
                 self._show(candidate, remember_history=True)
-            except PlayerBridgeError as exc:
-                if not self._is_video_unavailable_error(exc):
-                    raise
-                self._unavailable_ids.add(candidate_id)
-                continue
-            return candidate
+            except Exception as exc:
+                if self._is_video_unavailable_error(exc):
+                    self._unavailable_ids.add(candidate_id)
+                    newly_unavailable.add(candidate_id)
+                    continue
+                translated = self._translate_bridge_error(exc)
+                return PlaybackOutcome(
+                    status=PlaybackStatus.PLATFORM_FAILURE,
+                    unavailable_item_ids=frozenset(newly_unavailable),
+                    error=translated,
+                    message=str(translated),
+                )
+            return PlaybackOutcome(
+                status=PlaybackStatus.OPENED,
+                item=candidate,
+                unavailable_item_ids=frozenset(newly_unavailable),
+            )
 
-        return None
+        return PlaybackOutcome(
+            status=PlaybackStatus.QUEUE_EXHAUSTED,
+            unavailable_item_ids=frozenset(newly_unavailable),
+            message="No playable candidates remain in this session.",
+        )
 
     def _show(self, candidate: VideoCandidate, *, remember_history: bool) -> None:
         previous_id = self._current_id

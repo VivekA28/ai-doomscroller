@@ -15,3 +15,4 @@ class Observation:
     current_item_id: str | None = None
     candidates: list[str] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)
+    available_actions: list[str] | None = None

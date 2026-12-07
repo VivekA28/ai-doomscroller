@@ -19,6 +19,12 @@ class LocalPlanner:
         if observation.state != "observe":
             return AgentAction(ActionType.STOP)
 
+        allowed = (
+            set(observation.available_actions)
+            if observation.available_actions is not None
+            else {action.value for action in ActionType}
+        )
+
         if self.session is None:
             unseen = list(observation.candidates)
         else:
@@ -28,11 +34,14 @@ class LocalPlanner:
             ]
 
         if observation.current_item_id is None:
-            if unseen:
+            if unseen and ActionType.OPEN.value in allowed:
                 return AgentAction(ActionType.OPEN, unseen[0])
             return AgentAction(ActionType.STOP)
 
-        if unseen:
+        if unseen and ActionType.SCROLL.value in allowed:
             return AgentAction(ActionType.SCROLL)
+
+        if unseen and ActionType.OPEN.value in allowed:
+            return AgentAction(ActionType.OPEN, unseen[0])
 
         return AgentAction(ActionType.STOP)

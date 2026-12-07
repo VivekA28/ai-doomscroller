@@ -1,6 +1,54 @@
+from typing import Callable, TypeVar
+
+import requests
+
 from src.candidate_pipeline import CandidatePipeline
 from src.models import VideoCandidate
-from src.platform_adapter import PlatformAdapter, UnsupportedOperationError
+from src.platform_adapter import (
+    AdapterAuthenticationError,
+    AdapterCapabilities,
+    AdapterInfrastructureError,
+    AdapterRateLimitError,
+    PlatformAdapter,
+    PlatformAdapterError,
+    UnsupportedOperationError,
+)
+from src.quota import QuotaExceededError
+from src.youtube_client import (
+    YouTubeAPIError,
+    YouTubeAuthenticationError,
+    YouTubeRateLimitError,
+)
+
+_T = TypeVar("_T")
+
+_YOUTUBE_API_CAPABILITIES = AdapterCapabilities(
+    can_search=True,
+    can_open=True,
+    can_scroll=False,
+    can_back=False,
+    can_explore=True,
+    can_wait=True,
+    has_live_playback=False,
+)
+
+
+def call_with_youtube_error_translation(operation: Callable[[], _T]) -> _T:
+    """Translate YouTube/transport failures into shared adapter exceptions."""
+    try:
+        return operation()
+    except PlatformAdapterError:
+        raise
+    except QuotaExceededError as exc:
+        raise AdapterRateLimitError(str(exc)) from exc
+    except YouTubeAuthenticationError as exc:
+        raise AdapterAuthenticationError(str(exc)) from exc
+    except YouTubeRateLimitError as exc:
+        raise AdapterRateLimitError(str(exc)) from exc
+    except YouTubeAPIError as exc:
+        raise AdapterInfrastructureError(str(exc)) from exc
+    except (requests.RequestException, TimeoutError, ConnectionError) as exc:
+        raise AdapterInfrastructureError(str(exc)) from exc
 
 
 class YouTubeAdapter(PlatformAdapter):
@@ -14,9 +62,14 @@ class YouTubeAdapter(PlatformAdapter):
     def __init__(self, pipeline: CandidatePipeline):
         self.pipeline = pipeline
 
+    @property
+    def capabilities(self) -> AdapterCapabilities:
+        """Declare operations supported by the metadata-only YouTube adapter."""
+        return _YOUTUBE_API_CAPABILITIES
+
     def search(self, query: str) -> list[VideoCandidate]:
         """Search YouTube and return newly discovered candidates."""
-        return self.pipeline.search(query)
+        return call_with_youtube_error_translation(lambda: self.pipeline.search(query))
 
     def scroll(self) -> None:
         raise UnsupportedOperationError(

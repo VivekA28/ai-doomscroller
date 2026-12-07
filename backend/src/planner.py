@@ -139,6 +139,16 @@ Rules:
         raw = self.llm.complete(self.SYSTEM_INSTRUCTIONS, input_data)
         return self._parse_action(raw, observation)
 
+    @staticmethod
+    def _allowed_actions(observation: Observation) -> list[str]:
+        if observation.available_actions is None:
+            return [action.value for action in ActionType]
+        known = {action.value for action in ActionType}
+        actions = [action for action in observation.available_actions if action in known]
+        if ActionType.STOP.value not in actions:
+            actions.append(ActionType.STOP.value)
+        return actions
+
     def _build_input(self, observation):
         candidates = list(observation.candidates)
         if self.session is not None:
@@ -156,7 +166,7 @@ Rules:
                 "candidates": candidates,
                 "metadata": observation.metadata,
             },
-            "available_actions": [action.value for action in ActionType],
+            "available_actions": self._allowed_actions(observation),
             "session": (
                 self.session.to_dict() if self.session is not None else None
             ),
@@ -173,6 +183,10 @@ Rules:
             action_type = ActionType(payload["action"])
         except (KeyError, ValueError, TypeError) as exc:
             raise PlannerError("Planner returned an invalid action") from exc
+        if action_type.value not in self._allowed_actions(observation):
+            raise PlannerError(
+                f"Action {action_type.value} is not supported by this adapter"
+            )
         value = payload.get("value")
         if value is not None and not isinstance(value, str):
             raise PlannerError("Planner action value must be a string or null")

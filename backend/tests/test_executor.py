@@ -10,23 +10,32 @@ from src.agent_state import AgentState
 from src.executor import (
     ActionExecutor,
     AuthenticationRequiredError,
+    InfrastructureError,
     RateLimitedError,
     UnsupportedActionError,
 )
-from src.quota import QuotaExceededError
+from src.platform_adapter import (
+    AdapterAuthenticationError,
+    AdapterInfrastructureError,
+    AdapterRateLimitError,
+)
 from src.youtube_adapter import YouTubeAdapter
-from src.youtube_client import YouTubeAuthenticationError
 from tests.mock_adapter import MockAdapter
 
 
 class QuotaFailingAdapter(MockAdapter):
     def search(self, query):
-        raise QuotaExceededError("local budget exhausted")
+        raise AdapterRateLimitError("local budget exhausted")
 
 
 class AuthenticationFailingAdapter(MockAdapter):
     def search(self, query):
-        raise YouTubeAuthenticationError("YouTube API error (401): invalidCredentials")
+        raise AdapterAuthenticationError("YouTube API error (401): invalidCredentials")
+
+
+class InfrastructureFailingAdapter(MockAdapter):
+    def search(self, query):
+        raise AdapterInfrastructureError("Timed out waiting for platform service")
 
 
 class EmptyStore:
@@ -106,6 +115,16 @@ class ActionExecutorTests(unittest.TestCase):
         self.assertFalse(result.success)
         self.assertEqual(result.error_type, AuthenticationRequiredError.__name__)
         self.assertEqual(result.state, AgentState.AUTH_REQUIRED)
+
+    def test_infrastructure_failure_transitions_to_error(self):
+        agent = Agent(InfrastructureFailingAdapter())
+        executor = ActionExecutor(agent)
+
+        result = executor.execute(AgentAction(ActionType.SEARCH, "JDM"))
+
+        self.assertFalse(result.success)
+        self.assertEqual(result.error_type, InfrastructureError.__name__)
+        self.assertEqual(result.state, AgentState.ERROR)
 
     def test_agent_run_uses_executor_and_stops_after_unsupported_scroll(self):
         agent = Agent(YouTubeAdapter(EmptyPipeline()))

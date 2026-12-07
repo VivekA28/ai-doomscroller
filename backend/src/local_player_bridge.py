@@ -20,12 +20,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from src.platform_adapter import AdapterInfrastructureError
+
 logger = logging.getLogger(__name__)
 _VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _MAX_BODY_BYTES = 64 * 1024
 
 
-class PlayerBridgeError(RuntimeError):
+class PlayerBridgeError(AdapterInfrastructureError):
     """Raised when the visible player cannot complete a bridge operation."""
 
 

@@ -655,7 +655,7 @@ Status markers: `[x]` implemented/verified, `[-]` partially implemented or needs
 - [x] `PlatformAdapter` interface and deterministic `ActionExecutor`.
 - [x] In-memory `SessionState`, action history, searched topics, seen IDs, and discovered topics.
 - [x] Structured action validation and planner output validation.
-- [-] Error classification, unavailable-item planner filtering, and item-level recovery pass locally (113 tests); GitHub Actions still reflects the pre-fix commit until pushed.
+- [x] Error classification, unavailable-item planner filtering, and item-level recovery pass both locally (120 tests with P2 shared contract) and in baseline GitHub Actions (`f7a88c5`, run #17, 113 tests).
 - [ ] Durable session persistence and restart/resume from saved state.
 - [ ] Agent-level pause/resume controls and user-configurable stopping policies.
 
@@ -664,14 +664,14 @@ Status markers: `[x]` implemented/verified, `[-]` partially implemented or needs
 - [x] YouTube Data API discovery and metadata enrichment.
 - [x] YouTube short-form candidate heuristic and topic-relevance filtering.
 - [x] YouTube `LiveYouTubeAdapter` and local IFrame player bridge.
-- [x] Candidate-level recovery for YouTube player errors 100/101/150 passes locally (unit tests and real-iframe error 150 smoke test); post-fix GitHub CI remains pending.
+- [x] Candidate-level recovery for YouTube player errors 100/101/150 passes locally and in baseline CI (`f7a88c5`, run #17, 113 tests).
 - [-] 9:16 YouTube player viewport exists; it does not turn landscape video into a Short or reproduce YouTube's native Shorts feed.
 - [x] Real YouTube browser validation for playback, auto-advance, and embed recovery completed locally.
-- [ ] Complete post-fix GitHub Actions CI verification after pushing.
+- [x] Baseline GitHub Actions CI verified green on `f7a88c5` (run #17, 113 tests); P2 shared-contract CI verification pending push.
 - [ ] Platform-neutral content candidate model (preserve existing YouTube compatibility).
 - [ ] Instagram public Reel discovery adapter using Brave Web Search API.
 - [ ] Instagram official Meta oEmbed display adapter.
-- [ ] Unified adapter selection and platform-specific capability reporting.
+- [x] Unified adapter capability reporting (`AdapterCapabilities`), typed `PlaybackOutcome`, and adapter-boundary error translation implemented locally.
 
 ## Phase 4 — Content observation and understanding
 
@@ -720,10 +720,10 @@ Status markers: `[x]` implemented/verified, `[-]` partially implemented or needs
 ## Phase 9 — Evaluation and reliability
 
 - [x] Offline unit tests for the agent, planner, adapters, quota and provider fallback.
-- [x] Full local backend suite passed all 113 tests (including planner, auto-advance, and timed-out bridge command tests).
+- [x] Full local backend suite passed all 120 tests (including planner, auto-advance, timed-out bridge command, and P2 shared-contract tests).
 - [x] Architecture audit completed against the repository and the reference projects.
 - [x] Real YouTube browser validation for playback, auto-advance, and error 150 recovery passed locally.
-- [ ] Green GitHub CI on a commit containing the planner, player, and bridge fixes.
+- [x] Green GitHub CI on baseline `f7a88c5` ([Backend tests run #17](https://github.com/VivekA28/ai-doomscroller/actions/runs/47817989690), 113 tests passed); P2 shared-contract CI run pending push.
 - [ ] Instagram discovery and oEmbed smoke tests using eligible public posts.
 - [ ] Evaluation for relevance, novelty, duplicates, exploration quality, latency, quotas, failures and user satisfaction.
 
@@ -859,8 +859,8 @@ The final product should feel like:
 ## Repository state
 
 - Repository: `VivekA28/ai-doomscroller`
-- Latest verified `main`: [`c41f6fac886e14e84aa8e93fa7519ad63d5a5ed8`](https://github.com/VivekA28/ai-doomscroller/tree/c41f6fac886e14e84aa8e93fa7519ad63d5a5ed8)
-- This commit adds path filters to the backend test workflow. Candidate-level playback recovery landed in `a1fa4fba`.
+- Latest verified `main`: `f7a88c5` ([GitHub Actions run #17](https://github.com/VivekA28/ai-doomscroller/actions/runs/47817989690), all 113 tests passed).
+- Earlier pre-fix baseline: [`c41f6fac886e14e84aa8e93fa7519ad63d5a5ed8`](https://github.com/VivekA28/ai-doomscroller/tree/c41f6fac886e14e84aa8e93fa7519ad63d5a5ed8).
 
 ## Existing capabilities confirmed in source
 
@@ -901,11 +901,12 @@ The current source includes:
 | Check | Result |
 | --- | --- |
 | GitHub Actions on `c41f6fa` | [Backend tests run #15](https://github.com/VivekA28/ai-doomscroller/actions/runs/46974615591) failed with 3 unavailable-item planner failures out of 111 tests. |
-| Full local backend suite | Passed all 113 tests locally via `python -m unittest discover -s . -p 'test_*.py' -v` (including planner, auto-advance, and timed-out bridge command tests). |
-| Live playback & auto-advance | Passed locally in a single-tab `jdm` run: `56xsJFPC9GM` started automatically after `uKT6mEECzAE` finished. |
-| Live YouTube embed recovery | Passed locally: real YouTube iframe returned error `150` for `_dPO-MG5hDA`; Doomscroller skipped it, played `1ESey6A7Ax8` to the end, and recorded `_dPO-MG5hDA` as unavailable and `1ESey6A7Ax8` as seen. |
+| GitHub Actions on `f7a88c5` | [Backend tests run #17](https://github.com/VivekA28/ai-doomscroller/actions/runs/47817989690) passed all 113 tests (verified baseline). |
+| Full local backend suite (with P2 contract) | Passed all 120 tests locally via `python -m unittest discover -s . -p 'test_*.py' -v` (including capability-constrained planning, typed `PlaybackOutcome`, boundary error translation, and rejected-embed-then-infrastructure-failure tests). |
+| Live playback & auto-advance | Passed locally in single-tab `jdm` runs (before and after P2): post-P2 `run_live_agent.py` played `ot5gHABfzyM` to completion, then auto-advanced (`SCROLL`), skipped `_dPO-MG5hDA` and `4qiBaOp68mM`, and played `1ESey6A7Ax8` to `ended`. |
+| Live YouTube embed recovery | Passed locally (before and after P2): real YouTube iframe returned error `150` for `_dPO-MG5hDA`; Doomscroller skipped it, played `1ESey6A7Ax8` to the end, and recorded `_dPO-MG5hDA` as unavailable and `1ESey6A7Ax8` as seen. |
 | Runner port & bridge timeout guards | Verified locally: `run_live_agent.py` defaults to `--port 0` (OS-assigned loopback port) and `LocalPlayerBridge` discards timed-out agent commands before a late browser claims them. |
-| GitHub Actions with the fixes | Pending a push containing the local fixes and a completed green workflow run. |
+| GitHub Actions with P2 changes | Pending a push containing the P2 shared-contract changes and a completed green workflow run. |
 
 The patch uses `SessionState.is_item_excluded()` in both planners, for candidate filtering and for explicit `OPEN` validation. This covers viewed and unavailable items. `has_seen_item()` still answers whether a video was successfully opened.
 
@@ -923,7 +924,7 @@ The [full architecture audit](https://chatgpt.com/library?file_id=libfile_007c18
 
 ### P0 — Restore a green backend suite
 
-Completed locally. The full local suite passed all 113 tests (`python -m unittest discover -s . -p 'test_*.py' -v`). Post-fix GitHub Actions CI verification remains pending until pushed.
+Completed locally and in baseline CI (`f7a88c5`, [GitHub Actions run #17](https://github.com/VivekA28/ai-doomscroller/actions/runs/47817989690), all 113 tests passed). After P2 local contract changes, the local suite passes all 120 tests (`python -m unittest discover -s . -p 'test_*.py' -v`).
 
 ### P1 — Re-test real YouTube playback recovery
 
@@ -932,11 +933,17 @@ Completed locally. The full local suite passed all 113 tests (`python -m unittes
 1. Live playback and auto-advance passed in a single-tab `jdm` run (`56xsJFPC9GM` started automatically after `uKT6mEECzAE` finished).
 2. Live embed recovery passed with the real YouTube iframe: error `150` on `_dPO-MG5hDA` was skipped, `1ESey6A7Ax8` played to completion, and session memory recorded `_dPO-MG5hDA` as unavailable and `1ESey6A7Ax8` as seen.
 3. `run_live_agent.py` defaults to `--port 0` (OS-assigned loopback port while preserving explicit `--port` values and printing the bound URL), and `LocalPlayerBridge` discards agent commands that time out before a browser claims them.
-4. Remaining post-check step: commit and push the local fixes when ready, then verify a green GitHub Actions CI run.
+4. Baseline CI (`f7a88c5`, run #17, 113 tests) is green.
 
-### P2 — Stabilize the shared content contract (Next implementation task after green CI)
+### P2 — Stabilize the shared content contract
 
-After post-fix GitHub Actions CI is green and before Instagram code is added, define shared adapter capabilities, playback outcomes, and error types so the agent can distinguish the actual opened item, an exhausted queue and an infrastructure failure. Carry newly unavailable IDs through a failed playback attempt as well as a successful one. Translate provider-specific errors into shared types before they reach the executor. Add focused tests for those cases and keep the existing YouTube recovery tests green.
+**Capabilities, typed playback outcomes, and adapter error translation completed locally (120 tests passing).**
+
+- `AdapterCapabilities` explicitly declares supported actions and live-playback semantics (`YouTubeAdapter` omits `scroll`/`back`; `LiveYouTubeAdapter` supports all actions with live playback) and constrains `Planner` and `LocalPlanner` via `Observation.available_actions`.
+- `PlaybackOutcome` (`OPENED`, `QUEUE_EXHAUSTED`, `PLATFORM_FAILURE`) distinguishes the item actually opened, an exhausted queue, and an infrastructure failure, preserving newly unavailable IDs in `SessionState` even when a later attempt raises an infrastructure error.
+- `YouTubeAdapter` and `LiveYouTubeAdapter` translate YouTube/quota/bridge errors at the adapter boundary into `UnsupportedOperationError`, `AdapterAuthenticationError`, `AdapterRateLimitError`, and `AdapterInfrastructureError`, leaving `ActionExecutor` free of YouTube-specific imports (`UnsupportedActionError`, `AuthenticationRequiredError`, `RateLimitedError`, `InfrastructureError`).
+- Post-P2 live browser checks passed locally: single-tab `jdm` run auto-advanced from `ot5gHABfzyM` through skipped `_dPO-MG5hDA`/`4qiBaOp68mM` to `1ESey6A7Ax8`, and real embed recovery on `_dPO-MG5hDA` -> `1ESey6A7Ax8` captured error `150` and recorded `_dPO-MG5hDA` as unavailable and `1ESey6A7Ax8` as seen.
+- Next step in P2 before adding Instagram (P3): introduce the generalized platform-neutral candidate fields below while keeping `VideoCandidate.video_id` compatibility, and verify P2 in GitHub Actions once pushed.
 
 Generalize candidate data where the second adapter needs it. A future normalized object should carry at least:
 
@@ -1141,8 +1148,8 @@ A complete project does **not** require a vector database, custom ranking model 
 
 # 24. Working Rules for the Next Checkpoint
 
-1. The latest verified GitHub `main` is `c41f6fac886e14e84aa8e93fa7519ad63d5a5ed8`. The local YouTube verification checkpoint is complete (113 passing backend tests, live playback/auto-advance, real error 150 embed recovery, `--port 0` default, and timed-out command disposal).
-2. Verify post-fix GitHub Actions CI once pushed, then complete the next implementation task: define shared adapter capabilities, playback outcomes, and error types before Instagram implementation.
+1. The latest verified GitHub `main` baseline is `f7a88c5` ([GitHub Actions run #17](https://github.com/VivekA28/ai-doomscroller/actions/runs/47817989690), all 113 tests passed). Local YouTube verification and the P2 adapter-contract implementation (120 passing backend tests) are complete.
+2. Push the P2 adapter-contract changes when ready and verify a green GitHub Actions CI run; generalize normalized candidate metadata (`platform`, `content_id`, `canonical_url`, etc.) with `VideoCandidate.video_id` compatibility before Instagram implementation.
 3. Preserve YouTube behavior and the existing flat `backend/src` architecture.
 4. Keep GitHub read-only unless the user explicitly asks to change that rule. Apply and test changes locally in VS Code.
 5. Do not describe CI as passing until a fresh run is green.
@@ -1151,5 +1158,5 @@ A complete project does **not** require a vector database, custom ranking model 
 8. Treat Instagram search snippets as weak metadata evidence; do not infer video contents the agent cannot access.
 9. Keep each milestone small, with targeted tests followed by the entire offline suite.
 
-**Next checkpoint:** Push the local fixes when ready and verify a green post-fix GitHub Actions CI run, then define shared adapter capabilities, playback outcomes, and error types before adding Instagram.
+**Next checkpoint:** Push the P2 adapter-contract changes when ready and verify a green GitHub Actions CI run, then generalize normalized candidate fields (keeping `VideoCandidate.video_id` compatibility) before starting Instagram discovery (P3).
 
