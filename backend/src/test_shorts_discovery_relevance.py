@@ -6,7 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.candidate_pipeline import CandidatePipeline
 from src.quota import QuotaTracker
-from src.topic_relevance import infer_topic_profile, is_topic_relevant
+from src.topic_relevance import infer_topic_profile, is_session_topic_match, is_topic_relevant
 from src.youtube_client import YouTubeClient
 
 
@@ -76,6 +76,36 @@ class ShortsRelevanceTests(unittest.TestCase):
         self.assertIn("#Shorts", params["q"])
         self.assertIn("-toys", params["q"])
 
+    def test_search_changes_provider_order_without_changing_shorts_filters(self):
+        orders = iter(("relevance", "date", "viewCount"))
+        client = YouTubeClient(api_key="unit-test", search_order=orders.__next__)
+        requests = []
+        client._get = lambda endpoint, params: requests.append((endpoint, params)) or {"items": []}
+
+        for _ in range(3):
+            client.search_shorts("JDM", max_results=50)
+
+        self.assertEqual([params["order"] for _, params in requests], ["relevance", "date", "viewCount"])
+        for endpoint, params in requests:
+            self.assertEqual(endpoint, "search")
+            self.assertEqual(params["videoDuration"], "short")
+            self.assertEqual(params["videoEmbeddable"], "true")
+            self.assertEqual(params["videoCategoryId"], "2")
+            self.assertEqual(params["maxResults"], 50)
+
+    def test_search_pages_keep_the_first_pages_order(self):
+        orders = iter(("date", "viewCount"))
+        client = YouTubeClient(api_key="unit-test", search_order=orders.__next__)
+        requests = []
+        client._get = lambda endpoint, params: requests.append(params) or {"items": []}
+
+        client.search_shorts("JDM")
+        client.search_shorts("JDM", page_token="next-page")
+        client.search_shorts("basketball")
+
+        self.assertEqual([params["order"] for params in requests], ["date", "date", "viewCount"])
+        self.assertEqual([params.get("pageToken") for params in requests], [None, "next-page", None])
+
     def test_rejects_toy_and_children_metadata_even_in_auto_category(self):
         item = video("id000000001", "Cars toys playset #Shorts", tags=["cars", "shorts"])
         self.assertFalse(is_topic_relevant(item, "Cars"))
@@ -107,6 +137,38 @@ class ShortsRelevanceTests(unittest.TestCase):
             {"id000000006", "id000000007"},
         )
         self.assertEqual(pipeline.last_search_report["topic_relevant"], 2)
+
+
+    def test_browser_matcher_skips_unrelated_and_partial_topic_results(self):
+        details = [
+            video("id000000010", "Software developer interview", category="28"),
+            video("id000000011", "Jazz guitar chord lesson", category="22"),
+            video("id000000012", "Guitar practice tips", category="22"),
+            video("id000000013", "Swing solo", tags=["GUITAR", "Jazz"], category="22"),
+        ]
+        pipeline = CandidatePipeline(FakeYouTube(details), topic_filter=is_session_topic_match)
+        found = pipeline.search("Jazz Guitar Shorts")
+        self.assertEqual(
+            [candidate.video_id for candidate in found],
+            ["id000000011", "id000000013"],
+        )
+        self.assertEqual(pipeline.last_search_report["short_candidates"], 4)
+        self.assertEqual(pipeline.last_search_report["topic_relevant"], 2)
+
+    def test_broad_car_category_alone_does_not_match_narrow_jdm_topic(self):
+        unrelated_car = video("id000000014", "Mustang drag race")
+        japanese_car = video(
+            "id000000015", "Nissan Skyline",
+            description="A Japanese domestic market classic",
+        )
+        self.assertFalse(is_session_topic_match(unrelated_car, "JDM cars"))
+        self.assertTrue(is_session_topic_match(japanese_car, "JDM cars"))
+
+    def test_metadata_requires_whole_words_and_keeps_supported_music_category(self):
+        party = video("id000000016", "Birthday party", category="24")
+        music = video("id000000017", "Track 01", category="10")
+        self.assertFalse(is_session_topic_match(party, "art"))
+        self.assertTrue(is_session_topic_match(music, "music"))
 
 
 if __name__ == "__main__":

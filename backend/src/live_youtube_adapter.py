@@ -7,6 +7,7 @@ native Shorts feed.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 
 from src.local_player_bridge import PlayerBridgeError
 from src.models import VideoCandidate
@@ -46,9 +47,16 @@ class LiveYouTubeAdapter(PlatformAdapter):
     while preserving any newly discovered unavailable IDs.
     """
 
-    def __init__(self, discovery: PlatformAdapter, bridge) -> None:
+    def __init__(
+        self,
+        discovery: PlatformAdapter,
+        bridge,
+        *,
+        prepare_next: Callable[[VideoCandidate | None], None] | None = None,
+    ) -> None:
         self.discovery = discovery
         self.bridge = bridge
+        self.prepare_next = prepare_next
         self._known: dict[str, VideoCandidate] = {}
         self._feed_ids: list[str] = []
         self._viewed_ids: set[str] = set()
@@ -132,6 +140,8 @@ class LiveYouTubeAdapter(PlatformAdapter):
             if candidate is None or previous_id in self._unavailable_ids:
                 continue
             try:
+                if self.prepare_next is not None:
+                    self.prepare_next(None)
                 self.bridge.open_video(previous_id)
             except Exception as exc:
                 if self._is_video_unavailable_error(exc):
@@ -220,20 +230,23 @@ class LiveYouTubeAdapter(PlatformAdapter):
         ordered_ids = self._feed_ids[start_index:] + self._feed_ids[:start_index]
         newly_unavailable: set[str] = set()
 
-        for candidate_id in ordered_ids:
-            if (
-                candidate_id in self._viewed_ids
-                or candidate_id in self._unavailable_ids
-            ):
-                continue
-
+        eligible = (
+            candidate_id for candidate_id in ordered_ids
+            if candidate_id not in self._viewed_ids and candidate_id not in self._unavailable_ids
+        )
+        candidate_id = next(eligible, None)
+        while candidate_id is not None:
+            following_id = next(eligible, None)
             candidate = self._known[candidate_id]
+            if self.prepare_next is not None:
+                self.prepare_next(self._known[following_id] if following_id is not None else None)
             try:
                 self._show(candidate, remember_history=True)
             except Exception as exc:
                 if self._is_video_unavailable_error(exc):
                     self._unavailable_ids.add(candidate_id)
                     newly_unavailable.add(candidate_id)
+                    candidate_id = following_id
                     continue
                 translated = self._translate_bridge_error(exc)
                 return PlaybackOutcome(

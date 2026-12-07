@@ -1,3 +1,6 @@
+from collections.abc import Callable
+from itertools import count
+
 from src.agent_action import ActionType, AgentAction
 from src.agent_state import AgentState
 from src.executor import ActionExecutor
@@ -349,16 +352,20 @@ class Agent:
         self,
         planner,
         initial_action: AgentAction,
-        max_steps: int = 10,
+        max_steps: int | None = 10,
         *,
         executor: ActionExecutor | None = None,
+        should_stop: Callable[[], bool] | None = None,
     ) -> None:
-        """Run a bounded planner/action loop through the deterministic executor."""
+        """Run until a terminal outcome or an optional action limit is reached."""
         executor = executor or ActionExecutor(self)
         action = initial_action
-        for _ in range(max_steps):
+        steps = count() if max_steps is None else range(max_steps)
+        for _ in steps:
+            if should_stop is not None and should_stop():
+                return
             outcome = executor.execute(action)
-            if not outcome.success:
+            if not outcome.success or (should_stop is not None and should_stop()):
                 return
             if self.state in {
                 AgentState.STOPPED,

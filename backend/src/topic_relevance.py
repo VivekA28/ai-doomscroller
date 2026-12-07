@@ -6,6 +6,7 @@ not claim to understand the full visual contents of a video.
 from __future__ import annotations
 
 import re
+from unicodedata import normalize
 from dataclasses import dataclass
 
 
@@ -92,3 +93,43 @@ def is_topic_relevant(video: dict, query: str) -> bool:
 
     normalized = text.casefold()
     return any(term in normalized for term in _AUTOMOTIVE_RELEVANCE_TERMS)
+
+
+_QUERY_FILLER = frozenset({
+    "a", "an", "and", "for", "of", "on", "the", "with", "clip", "clips",
+    "reel", "reels", "short", "shorts", "video", "videos",
+})
+_BROAD_CAR_TERMS = frozenset({
+    "car", "cars", "automotive", "automobile", "automobiles", "vehicle", "vehicles",
+})
+
+
+def _metadata_terms(text: str) -> set[str]:
+    return set(re.findall(r"[^\W_]+", normalize("NFKC", text).casefold()))
+
+
+def is_session_topic_match(video: dict, query: str) -> bool:
+    """Require topic evidence before showing a candidate in browser mode."""
+    profile = infer_topic_profile(query)
+    if profile is not None and not is_topic_relevant(video, query):
+        return False
+
+    query_terms = _metadata_terms(query)
+    required = query_terms - _QUERY_FILLER
+    snippet = video.get("snippet") or {}
+    if required == {"music"} and str(snippet.get("categoryId")) == "10":
+        return True
+    if profile is not None:
+        required -= _BROAD_CAR_TERMS
+        if not required:
+            return True
+
+    tags = snippet.get("tags")
+    fields = [snippet.get("title"), snippet.get("description")]
+    if isinstance(tags, list):
+        fields.extend(tags)
+    terms = _metadata_terms(" ".join(value for value in fields if isinstance(value, str)))
+    if {"japanese", "domestic", "market"} <= terms:
+        terms.add("jdm")
+    required = required or query_terms
+    return bool(required) and required <= terms

@@ -12,6 +12,7 @@ import argparse
 import os
 import time
 import webbrowser
+from itertools import cycle
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -20,10 +21,14 @@ load_dotenv(Path(__file__).resolve().parent / ".env")
 
 from src.agent import Agent
 from src.agent_action import ActionType, AgentAction
+from src.browser_youtube_session import BrowserYouTubeSession, RefillPlanner
 from src.candidate_pipeline import CandidatePipeline
 from src.executor import ActionExecutor
 from src.local_player_bridge import LocalPlayerBridge
+from src.quota import QuotaTracker
 from src.resilient_planner import build_resilient_planner
+from src.topic_relevance import is_session_topic_match, is_topic_relevant
+from src.youtube_account import AccountError, YouTubeAccount
 from src.youtube_adapter import YouTubeAdapter
 from src.youtube_client import YouTubeClient
 from src.live_youtube_adapter import LiveYouTubeAdapter
@@ -55,7 +60,14 @@ def parse_args() -> argparse.Namespace:
         default="auto",
         help="auto tries configured free providers then local; default: auto",
     )
-    parser.add_argument("--max-steps", type=int, default=8)
+    parser.add_argument(
+        "--max-steps", type=int,
+        help="optional action limit (terminal defaults to 8; browser defaults to continuous)",
+    )
+    parser.add_argument(
+        "--browser-session", action="store_true",
+        help="start and control auto-advancing sessions from the browser",
+    )
     parser.add_argument(
         "--auto-advance", action="store_true",
         help="wait for each video to end before choosing the next action",
@@ -65,8 +77,13 @@ def parse_args() -> argparse.Namespace:
         help="loopback port to bind (default: 0 for an OS-assigned port)",
     )
     args = parser.parse_args()
-    if not 1 <= args.max_steps <= 50:
-        parser.error("--max-steps must be between 1 and 50")
+    if args.max_steps is not None and args.max_steps < 1:
+        parser.error("--max-steps must be positive")
+    if not args.browser_session:
+        if args.max_steps is None:
+            args.max_steps = 8
+        elif args.max_steps > 50:
+            parser.error("terminal --max-steps must be between 1 and 50")
     if not 0 <= args.port <= 65535:
         parser.error("--port must be between 0 and 65535")
     return args
@@ -81,26 +98,59 @@ def main() -> int:
         )
         return 2
 
-    topic = input("What topic should Doomscroller explore? ").strip()
-    if not topic:
-        print("No topic entered; exiting without starting the player.")
-        return 2
+    if not args.browser_session:
+        topic = input("What topic should Doomscroller explore? ").strip()
+        if not topic:
+            print("No topic entered; exiting without starting the player.")
+            return 2
 
-    bridge = LocalPlayerBridge(port=args.port, auto_advance=args.auto_advance)
+    bridge = LocalPlayerBridge(
+        port=args.port, auto_advance=args.auto_advance or args.browser_session
+    )
+
+    search_orders = cycle(("relevance", "date", "viewCount"))
+    search_order = search_orders.__next__ if args.browser_session else None
+    browser_quota = QuotaTracker() if args.browser_session else None
+
+    def make_run():
+        pipeline = CandidatePipeline(
+            YouTubeClient(quota_tracker=browser_quota, search_order=search_order),
+            recent_video_ids=bridge.recent_video_ids if args.browser_session else None,
+            paginate=args.browser_session,
+            topic_filter=is_session_topic_match if args.browser_session else is_topic_relevant,
+        )
+        discovery = YouTubeAdapter(pipeline)
+        adapter = LiveYouTubeAdapter(
+            discovery, bridge,
+            prepare_next=bridge.prepare_next if args.browser_session and args.planner == "local" else None,
+        )
+        planner = build_resilient_planner(args.planner, on_event=print_planner_event)
+        if args.browser_session:
+            planner = RefillPlanner(planner, pipeline.has_next_page)
+        return Agent(adapter), planner
+
+    if args.browser_session:
+        bridge.browser_session = BrowserYouTubeSession(bridge, make_run, args.max_steps)
+        oauth_file = os.getenv("YOUTUBE_OAUTH_CLIENT_FILE")
+        if oauth_file:
+            try:
+                bridge.youtube_account = YouTubeAccount(oauth_file)
+            except AccountError as error:
+                print(error, flush=True)
+
     try:
         player_url = bridge.start()
         print(f"Visible player: {player_url}")
         print("Opening the player in your browser…")
         webbrowser.open(player_url)
 
-        discovery = YouTubeAdapter(CandidatePipeline(YouTubeClient()))
-        adapter = LiveYouTubeAdapter(discovery, bridge)
-        agent = Agent(adapter)
+        if args.browser_session:
+            print("Enter a topic in the browser. Press Ctrl+C to stop the server.")
+            while True:
+                time.sleep(1)
+
+        agent, planner = make_run()
         executor = ActionExecutor(agent, event_sink=print_agent_event)
-        planner = build_resilient_planner(
-            args.planner,
-            on_event=print_planner_event,
-        )
 
         print(f"Starting supervised agent run for: {topic!r}")
         print("LLM order: Gemini -> Groq -> OpenRouter free -> local planner.")
@@ -126,6 +176,8 @@ def main() -> int:
     except KeyboardInterrupt:
         print("\nStopping Doomscroller…")
     finally:
+        if bridge.browser_session is not None:
+            bridge.browser_session.stop()
         bridge.stop()
     return 0
 

@@ -15,16 +15,23 @@ import threading
 import time
 import uuid
 import webbrowser
-from collections import deque
+from collections import OrderedDict, deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+from urllib.parse import parse_qs, urlsplit
 
+from src.models import VideoCandidate
 from src.platform_adapter import AdapterInfrastructureError
+from src.youtube_account import AccountError, YouTubeAccount
+
+if TYPE_CHECKING:
+    from src.browser_youtube_session import BrowserYouTubeSession
 
 logger = logging.getLogger(__name__)
 _VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _MAX_BODY_BYTES = 64 * 1024
+_RECENT_VIDEO_LIMIT = 50
 
 
 class PlayerBridgeError(AdapterInfrastructureError):
@@ -61,6 +68,12 @@ class LocalPlayerBridge:
         self.player_html_path = Path(player_html_path) if player_html_path else (
             Path(__file__).resolve().parents[1] / "player" / "index.html"
         )
+        self.browser_session: BrowserYouTubeSession | None = None
+        self.youtube_account: YouTubeAccount | None = None
+        self._session_cancelled = False
+        self._browser_session_id = 0
+        self._next_preview: dict[str, str] | None = None
+        self._recent_videos: OrderedDict[str, None] = OrderedDict()
         self._pending: dict[str, dict[str, Any]] = {}
         self._lock = threading.RLock()
         self._commands_cond = threading.Condition(self._lock)
@@ -144,6 +157,47 @@ class LocalPlayerBridge:
         """Ask the visible player to stop and wait for command acknowledgment."""
         return self._dispatch("stop", None, timeout=timeout)
 
+    def prepare_next(self, candidate: VideoCandidate | None) -> None:
+        """Prepare the next candidate's public thumbnail using YouTube metadata."""
+        preview = None
+        if candidate is not None:
+            snippet = candidate.metadata.get("snippet") or {}
+            thumbnails = snippet.get("thumbnails") or {}
+            thumbnail = thumbnails.get("high") or thumbnails.get("medium") or thumbnails.get("default")
+            url = thumbnail.get("url") if isinstance(thumbnail, dict) else None
+            if isinstance(url, str):
+                try:
+                    parts = urlsplit(url)
+                except ValueError:
+                    parts = None
+                if parts and parts.scheme == "https" and parts.netloc in ("i.ytimg.com", "img.youtube.com"):
+                    preview = {"video_id": candidate.video_id, "thumbnail_url": url}
+        with self._commands_cond:
+            self._next_preview = preview
+
+    def reset_session_playback(self, session_id: int) -> None:
+        with self._commands_cond:
+            self._browser_session_id = session_id
+            self._next_preview = None
+            self._session_cancelled = False
+
+    def cancel_session_playback(self) -> None:
+        with self._commands_cond:
+            self._session_cancelled = True
+            for command_id, pending in self._pending.items():
+                self._discard_queued_command_locked(command_id)
+                if not pending["event"].is_set():
+                    pending["result"] = {"success": False, "message": "Session stopped"}
+                    pending["event"].set()
+                if not pending["finished"].is_set():
+                    pending["completion"] = {"player_state": "error", "message": "Session stopped"}
+                    pending["finished"].set()
+
+    def recent_video_ids(self) -> tuple[str, ...]:
+        """Return videos played or explicitly skipped, oldest first."""
+        with self._lock:
+            return tuple(self._recent_videos)
+
     def status(self) -> dict[str, Any]:
         """Return the latest player status reported by the browser page."""
         with self._lock:
@@ -168,10 +222,16 @@ class LocalPlayerBridge:
             "operation": operation,
             "video_id": video_id,
         }
-        with self._commands_cond:
-            self._pending[command_id] = pending
         try:
-            self._enqueue_command(command, timeout=1.0)
+            with self._commands_cond:
+                if self._session_cancelled:
+                    raise PlayerBridgeError("Session stopped")
+                if self.browser_session is not None:
+                    command["session_id"] = self._browser_session_id
+                    if operation == "open" and self._next_preview is not None:
+                        command["next_preview"] = self._next_preview
+                self._pending[command_id] = pending
+                self._enqueue_command(command, timeout=1.0)
 
             wait_for = self.command_timeout if timeout is None else timeout
             if not pending["event"].wait(wait_for):
@@ -206,6 +266,8 @@ class LocalPlayerBridge:
                 if remaining <= 0:
                     raise PlayerBridgeError("Player command queue is full")
                 self._commands_cond.wait(remaining)
+            if self._session_cancelled:
+                raise PlayerBridgeError("Session stopped")
             self._commands.append(command)
             self._commands_cond.notify()
 
@@ -266,13 +328,29 @@ class LocalPlayerBridge:
             if pending["video_id"] is not None and payload.get("video_id") != pending["video_id"]:
                 return
 
-            if payload.get("type") == "command_result" and not pending["event"].is_set():
+            video_id = pending["video_id"]
+            event_type = payload.get("type")
+            player_state = payload.get("player_state")
+            if self.browser_session is not None and not self._session_cancelled and video_id is not None:
+                if (
+                    (event_type == "player_state" and player_state in ("playing", "skipped"))
+                    or (event_type == "command_result" and payload.get("success") and player_state == "playing")
+                ):
+                    self._recent_videos[video_id] = None
+                    self._recent_videos.move_to_end(video_id)
+                    if len(self._recent_videos) > _RECENT_VIDEO_LIMIT:
+                        self._recent_videos.popitem(last=False)
+
+            if event_type == "command_result" and not pending["event"].is_set():
                 pending["result"] = dict(payload)
                 pending["event"].set()
             elif (
                 self.auto_advance
                 and payload.get("type") == "player_state"
-                and payload.get("player_state") in ("ended", "error")
+                and (
+                    payload.get("player_state") in ("ended", "error")
+                    or (self.browser_session is not None and payload.get("player_state") == "skipped")
+                )
                 and not pending["finished"].is_set()
             ):
                 pending["completion"] = dict(payload)
@@ -285,7 +363,8 @@ class LocalPlayerBridge:
             server_version = "DoomscrollerLocalPlayer/1.0"
 
             def log_message(self, fmt: str, *args: Any) -> None:
-                logger.debug("Player HTTP: " + fmt, *args)
+                if not self.path.startswith("/api/youtube/callback"):
+                    logger.debug("Player HTTP: " + fmt, *args)
 
             def _send_json(self, status: int, body: dict[str, Any]) -> None:
                 data = json.dumps(body, separators=(",", ":")).encode("utf-8")
@@ -294,7 +373,10 @@ class LocalPlayerBridge:
                 self.send_header("Content-Length", str(len(data)))
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
-                self.wfile.write(data)
+                try:
+                    self.wfile.write(data)
+                except (BrokenPipeError, ConnectionResetError):
+                    logger.debug("Player disconnected before receiving %s", self.path)
 
             def _read_json(self) -> dict[str, Any]:
                 raw_length = self.headers.get("Content-Length", "0")
@@ -310,7 +392,84 @@ class LocalPlayerBridge:
                     raise ValueError("JSON body must be an object")
                 return parsed
 
+            def _browser_origin_allowed(self, *, post: bool) -> bool:
+                host = f"{bridge.host}:{bridge.port}"
+                if self.headers.get("Host") != host:
+                    return False
+                if post:
+                    return self.headers.get("Origin") == f"http://{host}"
+                return self.headers.get("Sec-Fetch-Site") in (None, "none", "same-origin")
+
+            def _session_status(self, status: int) -> None:
+                account = bridge.youtube_account
+                self._send_json(status, {
+                    **bridge.browser_session.status(),
+                    "account_configured": account is not None,
+                    "account_connected": account.connected() if account else False,
+                })
+
+            def _oauth_callback(self, query: str) -> None:
+                account = bridge.youtube_account
+                if account is None or self.headers.get("Host") != f"{bridge.host}:{bridge.port}":
+                    self.send_error(404)
+                    return
+                try:
+                    fields = parse_qs(query, max_num_fields=12)
+                    account.finish(fields.get("state", [""])[0], fields.get("code", [""])[0])
+                    status, message = 200, "YouTube connected. Close this tab and return to Doomscroller."
+                except (AccountError, ValueError) as error:
+                    status, message = 400, str(error)
+                data = message.encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.end_headers()
+                self.wfile.write(data)
+
+            def _account_action(self, payload: dict) -> bool:
+                if not self.path.startswith("/api/youtube/"):
+                    return False
+                account = bridge.youtube_account
+                if account is None:
+                    self._send_json(404, {"error": "Configure a Google Desktop OAuth client first."})
+                    return True
+                if self.path == "/api/youtube/connect":
+                    self._send_json(200, {"url": account.begin(bridge.url + "api/youtube/callback")})
+                elif self.path == "/api/youtube/disconnect":
+                    account.disconnect()
+                    self._send_json(200, {"disconnected": True})
+                elif self.path == "/api/youtube/playlists":
+                    self._send_json(200, {"playlists": account.playlists()})
+                elif self.path in ("/api/youtube/like", "/api/youtube/save"):
+                    video_id = payload.get("video_id")
+                    bridge._validate_video_id(video_id)
+                    if video_id != bridge.status().get("video_id"):
+                        raise ValueError("The selected clip changed. Try again on the current clip.")
+                    if self.path.endswith("/like"):
+                        account.like(video_id)
+                    else:
+                        playlist_id = payload.get("playlist_id")
+                        if not isinstance(playlist_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", playlist_id):
+                            raise ValueError("Choose a YouTube playlist.")
+                        account.save(video_id, playlist_id)
+                    self._send_json(200, {"success": True})
+                else:
+                    self._send_json(404, {"error": "Not found"})
+                return True
+
             def do_GET(self) -> None:  # noqa: N802 - stdlib handler API
+                if bridge.browser_session is not None:
+                    if self.path.startswith("/api/youtube/callback?"):
+                        self._oauth_callback(self.path.partition("?")[2])
+                        return
+                    if not self._browser_origin_allowed(post=False):
+                        self._send_json(403, {"error": "Open the displayed loopback URL."})
+                        return
+                    if self.path == "/api/session":
+                        self._session_status(200)
+                        return
                 if self.path == "/" or self.path.startswith("/?"):
                     try:
                         data = bridge.player_html_path.read_bytes()
@@ -336,7 +495,25 @@ class LocalPlayerBridge:
 
             def do_POST(self) -> None:  # noqa: N802 - stdlib handler API
                 try:
+                    session = bridge.browser_session
+                    if session is not None and not self._browser_origin_allowed(post=True):
+                        self._send_json(403, {"error": "Open the displayed loopback URL."})
+                        return
                     payload = self._read_json()
+                    if session is not None:
+                        if self._account_action(payload):
+                            return
+                        if self.path == "/api/session/start":
+                            session.start(payload.get("topic"))
+                            self._session_status(202)
+                            return
+                        if self.path == "/api/session/stop":
+                            session.stop()
+                            self._session_status(202)
+                            return
+                        if self.path == "/api/manual-open":
+                            self._send_json(404, {"error": "Start a session to select a video."})
+                            return
                     if self.path == "/api/events":
                         bridge._record_event(payload)
                         self._send_json(202, {"accepted": True})
@@ -352,6 +529,8 @@ class LocalPlayerBridge:
                     self._send_json(400, {"error": str(exc)})
                 except PlayerBridgeError as exc:
                     self._send_json(503, {"error": str(exc)})
+                except AccountError as exc:
+                    self._send_json(502, {"error": str(exc)})
 
         return Handler
 

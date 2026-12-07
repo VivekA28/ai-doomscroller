@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="strict-origin-when-cross-origin">
-  <title>Doomscroller — Vertical YouTube Player</title>
+  <title>Doomscroller · YouTube</title>
   <style>
     :root {
       color-scheme: dark;
@@ -36,17 +36,26 @@
       border-radius: 10px;
       background: #000;
     }
-    #player {
+    body.browser-session .player-stage { display: flex; flex-direction: column; overflow-anchor: none; }
+    .feed-slide { position: relative; height: 100%; flex: 0 0 100%; }
+    #spare-slide, .feed-placeholder { display: none; }
+    body.browser-session #spare-slide { display: block; }
+    body.browser-session .feed-placeholder {
+      display: grid;
+      place-items: center;
+      background: #111217;
+      color: #b9bdc7;
+    }
+    body.browser-session .feed-slide > .feed-placeholder {
+      position: absolute;
+      inset: 0;
+    }
+    .feed-placeholder img { width: 100%; height: 100%; object-fit: contain; }
+    .player-host, .feed-slide iframe {
       position: absolute;
       inset: 0;
       width: 100%;
       height: 100%;
-    }
-    #player iframe {
-      position: absolute;
-      inset: 0;
-      width: 100% !important;
-      height: 100% !important;
     }
     .controls, form { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
     input {
@@ -72,6 +81,50 @@
     #status { font-weight: 650; }
     #details { overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9rem; }
     .notice { font-size: .92rem; }
+    #browser-controls { border-color: #7c5851; }
+    #start-session { background: #edb496; }
+    #playlist-form { margin-top: 8px; }
+    #playlist-form[hidden] { display: none; }
+    #playlist { max-width: 100%; padding: 6px; }
+    #account-message:empty { display: none; }
+    button:disabled { opacity: .5; cursor: default; }
+    #session-activity { padding-left: 1.3rem; color: #d5d4db; line-height: 1.55; }
+    #session-activity li { overflow-wrap: anywhere; }
+    #session-message { color: #ffd1bd; }
+    body.browser-session {
+      max-width: 1060px;
+      padding-top: 10px;
+    }
+    body.browser-session h1 {
+      margin-bottom: 6px;
+      font-size: clamp(1.35rem, 3vw, 1.65rem);
+    }
+    body.browser-session #browser-controls {
+      margin: 0 0 8px;
+      padding: 8px 10px;
+    }
+    body.browser-session #session-form { gap: 8px; }
+    body.browser-session #topic { flex: 1 1 7rem; min-width: 0; }
+    body.browser-session #session-message { margin: 4px 0 0; }
+    body.browser-session #session-message:empty { display: none; }
+    body.browser-session .player-panel { margin: 0; max-width: none; padding: 10px; }
+    body.browser-session .player-stage {
+      width: min(100%, 385px, max(200px, calc((100vh - 12rem) * .5625)));
+      width: min(100%, 385px, max(200px, calc((100svh - 12rem) * .5625)));
+    }
+    body.browser-session #player-message { margin: 6px 0 0; }
+    body.browser-session .sidebar .panel:first-child { margin-top: 0; }
+    @media (max-width: 759px) {
+      body.browser-session .sidebar .panel:first-child { margin-top: 8px; }
+    }
+    @media (min-width: 760px) {
+      body.browser-session .workspace {
+        display: grid;
+        grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+        gap: 16px;
+        align-items: start;
+      }
+    }
     .dot { display: inline-block; height: 9px; width: 9px; border-radius: 100%; background: #737783; margin-right: 7px; }
     .dot.online { background: #86efac; }
     .muted { color: #9ca3af; font-size: .88rem; }
@@ -82,29 +135,45 @@
   </style>
 </head>
 <body>
-  <h1>Doomscroller · Vertical YouTube Player</h1>
-  <p>Real YouTube playback in a 9:16 viewport. Agent commands appear here. This is a vertical player surface, not YouTube's native Shorts feed.</p>
-
+  <h1>Doomscroller · YouTube</h1>
+  <section id="browser-controls" class="panel" hidden aria-label="Start a session">
+    <form id="session-form">
+      <label for="topic">Topic</label>
+      <input id="topic" name="topic" maxlength="200" placeholder="JDM cars, spaceflight, skateboarding…" required>
+      <button id="start-session" type="submit" disabled>Start session</button>
+    </form>
+    <p id="session-message" role="status" aria-live="polite"></p>
+  </section>
+  <div class="workspace">
   <section class="panel player-panel" aria-label="Vertical YouTube video player">
-    <div class="player-stage">
-      <div id="player"></div>
+    <div class="player-stage" id="player-stage">
+      <div class="feed-slide feed-placeholder" aria-hidden="true">
+        <span>Loading next Short…</span><img hidden alt="">
+      </div>
+      <div class="feed-slide" id="video-slide">
+        <div class="feed-placeholder" aria-hidden="true"><span>Loading next Short…</span><img hidden alt=""></div>
+      </div>
+      <div class="feed-slide" id="spare-slide" inert>
+        <div class="feed-placeholder" aria-hidden="true"><span>Loading next Short…</span><img hidden alt=""></div>
+      </div>
     </div>
     <p id="player-message" role="status" aria-live="polite">Loading the official YouTube player…</p>
-    <p class="muted">Vertical videos can fill this frame. Landscape videos retain their original shape and may appear with empty space above and below.</p>
   </section>
 
+  <div class="sidebar">
   <section class="panel">
     <h2>Playback controls</h2>
     <div class="controls">
       <button id="enable-playback" type="button">Enable playback for this session</button>
       <button id="pause" class="secondary" type="button">Pause</button>
       <button id="resume" class="secondary" type="button">Play</button>
+      <button id="skip" class="secondary" type="button" hidden disabled>Skip</button>
       <button id="stop" class="secondary" type="button">Stop</button>
     </div>
-    <p class="notice">Videos are cued first. Click Enable playback to let agent-loaded videos attempt playback; browser autoplay rules may still require pressing Play in the player.</p>
+    <p id="legacy-notice" class="notice">Videos are cued first. Click Enable playback to let agent-loaded videos attempt playback; browser autoplay rules may still require pressing Play in the player.</p>
   </section>
 
-  <section class="panel">
+  <section id="manual-panel" class="panel">
     <h2>Manual bridge check</h2>
     <p>Optional smoke test: enter an 11-character YouTube video ID. This does not bypass candidate validation in the agent.</p>
     <form id="manual-form">
@@ -119,6 +188,27 @@
     <p id="status">Player state: not ready</p>
     <p id="details">No video loaded</p>
   </section>
+  <section id="youtube-account" class="panel" aria-label="YouTube account" hidden>
+    <div class="controls">
+      <button id="connect-youtube" class="secondary" type="button">Connect YouTube</button>
+      <button id="disconnect-youtube" class="secondary" type="button" hidden>Disconnect</button>
+      <button id="like-video" class="secondary" type="button" hidden>Like</button>
+      <button id="show-playlists" class="secondary" type="button" hidden>Save to playlist</button>
+    </div>
+    <form id="playlist-form" hidden>
+      <label for="playlist">Playlist</label>
+      <select id="playlist" required></select>
+      <button type="submit">Save</button>
+    </form>
+    <p id="account-message" role="status" aria-live="polite"></p>
+  </section>
+  <section id="session-summary" class="panel" hidden>
+    <h2>Session activity</h2>
+    <p id="session-counts"></p>
+    <ol id="session-activity"></ol>
+  </section>
+  </div>
+  </div>
 
   <script>
     // This page communicates only with the loopback Python bridge serving it.
@@ -132,6 +222,200 @@
     let pendingCommandId = null;
     let activeCommandId = null;
     let activeVideoPlayed = false;
+    let feedWaiting = false;
+    let feedAnimating = false;
+    let feedMotionId = 0;
+    let feedMotion = Promise.resolve(true);
+    let nextPreview = null;
+    let shownPreviewId = null;
+    let activeSlide = el('video-slide');
+    let spareSlide = el('spare-slide');
+    let standby = null;
+    let stagedStandby = null;
+    let accountBusy = false;
+    let playlistVideoId = null;
+    let browserSession = null;
+    let apiReady = false;
+    let sessionBusy = false;
+    let sessionStopping = false;
+    let sessionNotice = '';
+    let sessionPolling = false;
+    let topicRequest = null;
+    let initialSessionRequest;
+    let requestGeneration = 0;
+
+    function renderSession() {
+      if (!browserSession) return;
+      const {state, topic, candidates, opened, unavailable, activity, message} = browserSession;
+      const active = ['running', 'stopping', 'switching'].includes(state);
+      const labels = {idle: '', running: 'Exploring', switching: 'Switching to', stopping: 'Stopping',
+        stopped: 'Stopped', completed: 'Session complete', failed: 'Session failed'};
+      el('start-session').disabled = !apiReady || sessionBusy;
+      el('start-session').textContent = active ? 'Change topic' : 'Start session';
+      el('stop').disabled = !active || state === 'stopping' || sessionBusy;
+      updateSkipControl();
+      el('session-message').textContent = sessionNotice || message ||
+        (topic ? `${labels[state]} · ${topic}` : (apiReady ? '' : 'Connecting to YouTube…'));
+      el('session-counts').textContent = candidates == null ? '' :
+        `${candidates} in latest batch · ${opened || 0} opened · ${unavailable || 0} unavailable`;
+      const entries = (activity || []).map(event => {
+        const row = document.createElement('li');
+        const action = event.action[0].toUpperCase() + event.action.slice(1);
+        const item = event.item && ['open', 'scroll', 'back'].includes(event.action) ? ` · ${event.item}` : '';
+        row.textContent = `${action}${item} · ${event.message}`;
+        return row;
+      });
+      el('session-activity').replaceChildren(...entries);
+    }
+
+    function updateSkipControl() {
+      updateAccountControls();
+      el('skip').disabled = browserSession?.state !== 'running' || !playerReady ||
+        !activeCommandId || Boolean(pendingCommandId) || sessionStopping || feedAnimating || feedWaiting;
+    }
+
+    function updateAccountControls() {
+      const configured = Boolean(browserSession?.account_configured);
+      const connected = Boolean(browserSession?.account_connected);
+      const ready = connected && !accountBusy && playerReady && activeCommandId &&
+        !pendingCommandId && !feedWaiting && !feedAnimating && !sessionStopping;
+      el('youtube-account').hidden = !configured;
+      el('connect-youtube').hidden = connected;
+      el('connect-youtube').disabled = accountBusy;
+      el('disconnect-youtube').hidden = !connected;
+      el('disconnect-youtube').disabled = accountBusy;
+      el('like-video').hidden = !connected;
+      el('show-playlists').hidden = !connected;
+      el('like-video').disabled = !ready;
+      el('show-playlists').disabled = !ready;
+      el('playlist-form').hidden = !ready || playlistVideoId !== currentVideoId;
+    }
+
+    async function accountRequest(action, payload = {}) {
+      accountBusy = true;
+      updateAccountControls();
+      el('account-message').textContent = '';
+      try {
+        const response = await fetch(`/api/youtube/${action}`, {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(payload)
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+        return result;
+      } catch (error) {
+        el('account-message').textContent = error.message;
+        return null;
+      } finally {
+        accountBusy = false;
+        updateAccountControls();
+      }
+    }
+
+    el('connect-youtube').addEventListener('click', async () => {
+      const popup = window.open('about:blank', '_blank');
+      if (!popup) {
+        el('account-message').textContent = 'Allow the sign-in popup and try again.';
+        return;
+      }
+      popup.opener = null;
+      if (playerReady) player.pauseVideo();
+      const result = await accountRequest('connect');
+      if (result) popup.location = result.url;
+      else popup.close();
+    });
+    el('disconnect-youtube').addEventListener('click', async () => {
+      if (await accountRequest('disconnect')) {
+        playlistVideoId = null;
+        browserSession.account_connected = false;
+        updateAccountControls();
+      }
+    });
+    el('like-video').addEventListener('click', async () => {
+      const result = await accountRequest('like', {video_id: currentVideoId});
+      if (result) el('account-message').textContent = 'Liked on YouTube.';
+    });
+    el('show-playlists').addEventListener('click', async () => {
+      const videoId = currentVideoId;
+      const result = await accountRequest('playlists');
+      if (!result || currentVideoId !== videoId) return;
+      if (!result.playlists.length) {
+        el('account-message').textContent = 'Create a playlist on YouTube, then try again.';
+        return;
+      }
+      el('playlist').replaceChildren(...result.playlists.map(playlist =>
+        new Option(playlist.title, playlist.id)));
+      playlistVideoId = videoId;
+      updateAccountControls();
+      el('playlist').focus();
+    });
+    el('playlist-form').addEventListener('submit', async event => {
+      event.preventDefault();
+      if (el('playlist-form').hidden) return;
+      const videoId = playlistVideoId;
+      playlistVideoId = null;
+      const result = await accountRequest('save', {video_id: videoId, playlist_id: el('playlist').value});
+      if (result) el('account-message').textContent = 'Saved to your playlist.';
+    });
+
+    async function pollSession() {
+      if (sessionPolling) return;
+      sessionPolling = true;
+      const generation = requestGeneration;
+      try {
+        const response = await fetch('/api/session', {cache: 'no-store'});
+        if (!response.ok || generation !== requestGeneration || sessionBusy) return;
+        const status = await response.json();
+        if (generation !== requestGeneration || sessionBusy) return;
+        if (!browserSession) {
+          document.body.classList.add('browser-session');
+          resetFeed();
+          el('browser-controls').hidden = false;
+          el('session-summary').hidden = false;
+          el('manual-panel').hidden = true;
+          el('enable-playback').hidden = true;
+          el('legacy-notice').hidden = true;
+          el('skip').hidden = false;
+          setInterval(pollSession, 1000);
+        }
+        if (sessionNotice === 'Connection to Doomscroller lost.') sessionNotice = '';
+        browserSession = status;
+        renderSession();
+      } catch (_) {
+        if (browserSession) {
+          sessionNotice = 'Connection to Doomscroller lost.';
+          renderSession();
+        }
+      } finally {
+        sessionPolling = false;
+      }
+    }
+
+    async function sessionRequest(action, payload = {}) {
+      sessionBusy = true;
+      sessionNotice = '';
+      requestGeneration += 1;
+      renderSession();
+      try {
+        const response = await fetch(`/api/session/${action}`, {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(payload)
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+        browserSession = result;
+        if (action === 'start') {
+          playbackEnabled = true;
+          sessionStopping = false;
+          resetPlayerForTopic();
+        }
+      } catch (error) {
+        sessionNotice = error.message;
+      } finally {
+        sessionBusy = false;
+        renderSession();
+      }
+    }
 
     async function postEvent(payload) {
       try {
@@ -162,9 +446,13 @@
       if (state === YT.PlayerState.PLAYING || state === YT.PlayerState.ENDED) {
         const actualVideoId = new URL(player.getVideoUrl(), window.location.href).searchParams.get('v');
         if (actualVideoId !== currentVideoId) return;
-        if (state === YT.PlayerState.PLAYING) activeVideoPlayed = true;
+        if (state === YT.PlayerState.PLAYING) {
+          activeVideoPlayed = true;
+          el('player-message').textContent = '';
+        }
       }
       if (state !== YT.PlayerState.ENDED || activeVideoPlayed) {
+        if (state === YT.PlayerState.ENDED && activeCommandId) beginFeedAdvance();
         postEvent({
           type: 'player_state', video_id: currentVideoId, command_id: activeCommandId,
           player_state: stateName(state), current_time: currentTime
@@ -173,20 +461,38 @@
       if (pendingCommandId && (state === 5 || state === 1)) {
         const commandId = pendingCommandId;
         pendingCommandId = null;
+        if (feedWaiting) {
+          feedWaiting = false;
+          feedMotion = scrollToSlide(1);
+          if (state === YT.PlayerState.CUED) {
+            feedMotion.then(finished => { if (finished) playVisibleClip(commandId); });
+          }
+        }
+        updateSkipControl();
         postEvent({
           type: 'command_result', command_id: commandId, success: true,
           video_id: currentVideoId, player_state: stateName(state),
           message: state === 1 ? 'Video is playing' : 'Video loaded and cued; playback may require a click'
         });
+        warmStandby();
       }
     }
 
-    function onPlayerReady() {
+    function onPlayerReady(event) {
+      if (event.target === standby?.engine) {
+        standby.engine.cueVideoById(standby.videoId);
+        return;
+      }
+      if (event.target !== player) return;
       playerReady = true;
+      if (browserSession && !feedWaiting) placeFeedAt(1);
       if (pendingCommandId) loadCurrentVideo();
     }
 
-    function onPlayerStateChange(event) { reportPlayerState(event.data); }
+    function onPlayerStateChange(event) {
+      if (event.target === player) reportPlayerState(event.data);
+      else if (event.target === standby?.engine && event.data === YT.PlayerState.CUED) standby.ready = true;
+    }
 
     const PLAYER_ERROR_MESSAGES = {
       2: 'Invalid player parameter or video ID.',
@@ -198,6 +504,11 @@
     };
 
     function onPlayerError(event) {
+      if (event.target === standby?.engine) {
+        clearStandby();
+        return;
+      }
+      if (event.target !== player) return;
       const detail = PLAYER_ERROR_MESSAGES[event.data] || 'Unknown YouTube player error.';
       const message = `YouTube player error ${event.data}: ${detail}`;
       el('player-message').textContent = message;
@@ -215,46 +526,236 @@
       });
     }
 
-    function onAutoplayBlocked() {
+    function onAutoplayBlocked(event) {
+      if (event.target !== player) return;
       el('player-message').textContent = 'Browser blocked automatic playback. Press Play in the video to continue.';
       // A blocked load may never acknowledge the bridge command. Cue it so the
       // visible player can accept a manual Play click.
       if (pendingCommandId) player.cueVideoById(currentVideoId);
     }
 
-    function createPlayer() {
-      player = new YT.Player('player', {
-        width: 405, height: 720,
-        videoId: currentVideoId,
-        playerVars: { controls: 1, autoplay: 0, enablejsapi: 1, playsinline: 1, origin: window.location.origin, rel: 0 },
-        events: {
-          onReady: onPlayerReady, onStateChange: onPlayerStateChange,
-          onError: onPlayerError, onAutoplayBlocked
-        }
-      });
+    function makePlayer(slide, videoId) {
+      const host = document.createElement('div');
+      host.className = 'player-host';
+      slide.appendChild(host);
+      try {
+        return new YT.Player(host, {
+          width: 405, height: 720, videoId,
+          playerVars: { controls: 1, autoplay: 0, enablejsapi: 1, playsinline: 1, origin: window.location.origin, rel: 0 },
+          events: {
+            onReady: onPlayerReady, onStateChange: onPlayerStateChange,
+            onError: onPlayerError, onAutoplayBlocked
+          }
+        });
+      } catch (error) {
+        host.remove();
+        throw error;
+      }
     }
 
     window.onYouTubeIframeAPIReady = function () {
+      apiReady = true;
+      renderSession();
       el('player-message').textContent = 'Waiting for the agent to select a video…';
       pollCommands();
     };
 
+    function activeClipVisible() {
+      if (document.hidden) return false;
+      const clip = activeSlide.getBoundingClientRect();
+      const stage = el('player-stage').getBoundingClientRect();
+      const visibleHeight = Math.min(clip.bottom, stage.bottom, innerHeight) -
+        Math.max(clip.top, stage.top, 0);
+      return visibleHeight > clip.height / 2;
+    }
+
+    function playVisibleClip(commandId) {
+      if (activeCommandId === commandId && playbackEnabled && !sessionStopping && activeClipVisible()) {
+        player.playVideo();
+      }
+    }
+
     function loadCurrentVideo() {
-      if (playbackEnabled) player.loadVideoById(currentVideoId);
-      else player.cueVideoById(currentVideoId);
+      if (playbackEnabled && (!browserSession || (!feedWaiting && activeClipVisible()))) {
+        player.loadVideoById(currentVideoId);
+      } else {
+        player.cueVideoById(currentVideoId);
+      }
+    }
+
+    function placeFeedAt(slide) {
+      const stage = el('player-stage');
+      stage.scrollTop = stage.clientHeight * slide;
+    }
+
+    function resetFeed() {
+      feedMotionId += 1;
+      feedAnimating = false;
+      feedWaiting = false;
+      feedMotion = Promise.resolve(true);
+      nextPreview = null;
+      clearStandby();
+      showFeedPreview(null);
+      activeSlide.style.order = 1;
+      spareSlide.style.order = 2;
+      placeFeedAt(browserSession || document.body.classList.contains('browser-session') ? 1 : 0);
+    }
+
+    function scrollToSlide(slide) {
+      const stage = el('player-stage');
+      const motionId = ++feedMotionId;
+      const start = stage.scrollTop;
+      const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 210;
+      feedAnimating = true;
+      updateSkipControl();
+      return new Promise(resolve => {
+        const began = performance.now();
+        function frame(now) {
+          if (motionId !== feedMotionId) {
+            resolve(false);
+            return;
+          }
+          const fraction = duration === 0 ? 1 : Math.min(1, (now - began) / duration);
+          stage.scrollTop = start + (stage.clientHeight * slide - start) * (1 - (1 - fraction) ** 3);
+          if (fraction < 1) {
+            requestAnimationFrame(frame);
+            return;
+          }
+          feedAnimating = false;
+          updateSkipControl();
+          resolve(true);
+        }
+        requestAnimationFrame(frame);
+      });
+    }
+
+    function prepareFeedPreview(preview) {
+      nextPreview = null;
+      if (typeof preview?.thumbnail_url !== 'string') return;
+      const image = new Image();
+      image.src = preview.thumbnail_url;
+      nextPreview = { videoId: preview.video_id, image };
+    }
+
+    function warmStandby() {
+      if (!browserSession || !nextPreview || standby || sessionStopping) return;
+      const videoId = nextPreview.videoId;
+      try {
+        standby = { videoId, ready: false, engine: makePlayer(spareSlide, videoId) };
+      } catch (_) {
+        // The visible player can still cue the next clip during the scroll.
+      }
+    }
+
+    function clearStandby() {
+      const oldStandby = standby;
+      standby = null;
+      stagedStandby = null;
+      if (oldStandby) oldStandby.engine.destroy();
+    }
+
+    function promoteStandby(commandId) {
+      const previous = player;
+      player = standby.engine;
+      standby = null;
+      stagedStandby = null;
+      [activeSlide, spareSlide] = [spareSlide, activeSlide];
+      activeSlide.style.order = 1;
+      spareSlide.style.order = 2;
+      activeSlide.inert = false;
+      spareSlide.inert = true;
+      feedWaiting = false;
+      placeFeedAt(1);
+      previous.destroy();
+      reportPlayerState(YT.PlayerState.CUED);
+      playVisibleClip(commandId);
+    }
+
+    function showFeedPreview(preview) {
+      const image = preview?.image;
+      const ready = Boolean(image?.complete && image.naturalWidth);
+      shownPreviewId = ready ? preview.videoId : null;
+      for (const slide of document.querySelectorAll('.feed-placeholder')) {
+        const poster = slide.querySelector('img');
+        const message = slide.querySelector('span');
+        if (ready) poster.src = image.src;
+        else poster.removeAttribute('src');
+        poster.hidden = !ready;
+        message.hidden = ready;
+      }
+    }
+
+    function beginFeedAdvance() {
+      if (!browserSession || sessionStopping || !currentVideoId) return feedMotion;
+      if (feedWaiting) return feedMotion;
+      feedWaiting = true;
+      updateSkipControl();
+      const sessionId = browserSession.session_id;
+      feedMotion = feedMotion.then(async finished => {
+        if (!finished || !feedWaiting || sessionStopping || sessionId !== browserSession.session_id) return false;
+        if (standby?.ready) stagedStandby = standby;
+        else clearStandby();
+        showFeedPreview(nextPreview);
+        if (!(await scrollToSlide(2))) return false;
+        if (!stagedStandby) placeFeedAt(0);
+        return true;
+      });
+      return feedMotion;
+    }
+
+    window.addEventListener('resize', () => {
+      if (browserSession && !feedAnimating) placeFeedAt(feedWaiting ? (stagedStandby ? 2 : 0) : 1);
+    });
+
+    function resetPlayerForTopic() {
+      const previousPlayer = player;
+      player = null;
+      playerReady = false;
+      currentVideoId = null;
+      playlistVideoId = null;
+      pendingCommandId = null;
+      activeCommandId = null;
+      activeVideoPlayed = false;
+      try {
+        if (previousPlayer) previousPlayer.destroy();
+      } finally {
+        resetFeed();
+      }
+      updateState(-1, 'Finding videos for the new topic…');
     }
 
     async function executeCommand(command) {
       if (!command || !command.command_id) return;
+      if (command.session_id !== undefined) {
+        await initialSessionRequest;
+        if (topicRequest) await topicRequest;
+        if (command.session_id !== browserSession?.session_id) return;
+      }
       if (command.operation === 'open') {
+        if (sessionStopping) return;
+        let useStandby = false;
+        if (browserSession && currentVideoId && (feedWaiting || currentVideoId !== command.video_id)) {
+          if (!(await beginFeedAdvance()) || sessionStopping || command.session_id !== browserSession.session_id) return;
+          useStandby = stagedStandby?.videoId === command.video_id;
+          if (!useStandby && stagedStandby) {
+            clearStandby();
+            placeFeedAt(0);
+          }
+          if (shownPreviewId && shownPreviewId !== command.video_id) showFeedPreview(null);
+        }
+        prepareFeedPreview(command.next_preview);
         currentVideoId = command.video_id;
+        playlistVideoId = null;
+        el('account-message').textContent = '';
         pendingCommandId = command.command_id;
         activeCommandId = command.command_id;
         activeVideoPlayed = false;
+        updateSkipControl();
         el('player-message').textContent = `Loading video ${currentVideoId}…`;
         try {
-          if (playerReady) loadCurrentVideo();
-          else if (!player) createPlayer();
+          if (useStandby) promoteStandby(command.command_id);
+          else if (playerReady) loadCurrentVideo();
+          else if (!player) player = makePlayer(activeSlide, currentVideoId);
         } catch (error) {
           const commandId = pendingCommandId;
           pendingCommandId = null;
@@ -263,6 +764,8 @@
         return;
       }
       if (command.operation === 'stop') {
+        resetFeed();
+        pendingCommandId = null;
         activeCommandId = null;
         activeVideoPlayed = false;
         if (playerReady) player.stopVideo();
@@ -320,11 +823,45 @@
     });
     el('pause').addEventListener('click', () => { if (playerReady) player.pauseVideo(); });
     el('resume').addEventListener('click', () => { if (playerReady) player.playVideo(); });
-    el('stop').addEventListener('click', () => { if (playerReady) player.stopVideo(); });
+    el('skip').addEventListener('click', () => {
+      if (el('skip').disabled) return;
+      const commandId = activeCommandId;
+      activeCommandId = null;
+      activeVideoPlayed = false;
+      updateSkipControl();
+      player.stopVideo();
+      beginFeedAdvance();
+      postEvent({type: 'player_state', player_state: 'skipped',
+        command_id: commandId, video_id: currentVideoId});
+    });
+    el('stop').addEventListener('click', () => {
+      if (browserSession) {
+        sessionStopping = true;
+        pendingCommandId = null;
+        activeCommandId = null;
+        activeVideoPlayed = false;
+        resetFeed();
+        sessionRequest('stop');
+      }
+      if (playerReady) player.stopVideo();
+    });
+    el('session-form').addEventListener('submit', event => {
+      event.preventDefault();
+      if (el('start-session').disabled) return;
+      const topic = el('topic').value.trim();
+      if (!topic) return;
+      topicRequest = sessionRequest('start', {topic});
+      topicRequest.finally(() => { topicRequest = null; });
+    });
 
-    fetch('/api/status', { cache: 'no-store' }).catch(() => {});
+    initialSessionRequest = pollSession();
     const apiScript = document.createElement('script');
     apiScript.src = 'https://www.youtube.com/iframe_api';
+    apiScript.onerror = () => {
+      sessionNotice = 'YouTube player could not load. Check your connection and reload.';
+      el('player-message').textContent = sessionNotice;
+      renderSession();
+    };
     document.head.appendChild(apiScript);
   </script>
 </body>

@@ -1022,6 +1022,16 @@ The first Instagram Explorer should therefore describe its decisions as **metada
 
 ### P7 — Product UI, persistence and evaluation
 
+#### YouTube browser session
+
+- Launch with `python backend/run_live_agent.py --browser-session --planner local`.
+- The loopback page accepts a topic and shows session activity and counts.
+  The existing player advances on a completed clip. Pause and Play control
+  the player, Skip advances, and Stop cancels the active session.
+- The browser control contract and loopback session flow passed local tests
+  with simulated player events. Live verification of this new browser entry
+  point is pending. The terminal runner remains available.
+
 Once both platform paths are stable:
 
 - Add a dashboard for topic, platform, session limits, Start/Pause/Resume/Stop and Change Topic.

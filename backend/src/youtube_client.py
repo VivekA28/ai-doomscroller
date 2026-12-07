@@ -1,4 +1,5 @@
 import os
+from collections.abc import Callable
 from typing import Any
 
 import requests
@@ -38,12 +39,16 @@ class YouTubeClient:
         self,
         api_key: str | None = None,
         quota_tracker: QuotaTracker | None = None,
+        *,
+        search_order: Callable[[], str] | None = None,
     ):
         self.api_key = api_key or os.getenv("YOUTUBE_API_KEY")
         if not self.api_key:
             raise ValueError("YOUTUBE_API_KEY is not set")
         self.session = requests.Session()
         self.quota = quota_tracker or QuotaTracker()
+        self._search_order = search_order
+        self._active_search_order = "relevance"
 
     @classmethod
     def _raise_api_error(cls, status_code: int, payload: Any) -> None:
@@ -91,12 +96,15 @@ class YouTubeClient:
         if video_duration not in {None, "any", "short", "medium", "long"}:
             raise ValueError("invalid video_duration")
 
+        if not page_token and self._search_order is not None:
+            self._active_search_order = self._search_order()
+
         params: dict[str, Any] = {
             "part": "snippet",
             "q": query,
             "type": "video",
             "maxResults": max_results,
-            "order": "relevance",
+            "order": self._active_search_order,
         }
         if page_token:
             params["pageToken"] = page_token
