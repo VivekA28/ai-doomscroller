@@ -212,10 +212,13 @@ class LocalPlayerBridge:
         with self._lock:
             return dict(self._status)
 
+    def _transport_available(self) -> bool:
+        return self._server is not None
+
     def _dispatch(
         self, operation: str, video_id: str | None, *, timeout: float | None
     ) -> dict[str, Any]:
-        if self._server is None:
+        if not self._transport_available():
             raise PlayerBridgeError("Player bridge is not running; call start() first")
         command_id = uuid.uuid4().hex
         wait_for_end = operation == "open" and self.auto_advance
@@ -290,7 +293,7 @@ class LocalPlayerBridge:
         deadline = time.monotonic() + timeout
         with self._commands_cond:
             while not self._commands:
-                if self._server is None:
+                if not self._transport_available():
                     return None
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:

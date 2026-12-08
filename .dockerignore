@@ -1,0 +1,10 @@
+**
+!Dockerfile
+!backend/
+!backend/requirements.txt
+!backend/beta-requirements.txt
+!backend/hosted_beta.py
+!backend/src/
+!backend/src/*.py
+!backend/player/
+!backend/player/index.html

@@ -94,3 +94,49 @@ From `backend/` with the virtual environment active:
 ```sh
 python -m unittest discover -s . -p 'test_*.py' -v
 ```
+
+## Hosted friends beta
+
+The Docker build serves an invite-only guest preview. Each browser gets its
+own queue and temporary profile, including when several friends use the
+same host. The preview uses guest playback and skips to personalize the feed.
+Google sign-in, likes, playlists, and account imports are unavailable in
+this mode. Closing a tab does not delete its session immediately. Guest
+profiles expire after 10 minutes of inactivity or four hours total, and
+a process restart clears all current sessions. Use one player tab per browser.
+
+Deploy the root `Dockerfile` as **one instance** on a Docker web host with TLS,
+such as [Render](https://render.com/docs/web-services). Use one Gunicorn
+worker because the guest queues live in that process. Set these variables
+in the host dashboard:
+
+| Variable | Value |
+| --- | --- |
+| `DOOMSCROLLER_BETA_ORIGIN` | The exact HTTPS address friends will open, without a path |
+| `DOOMSCROLLER_BETA_INVITE` | A random shared invite code generated with the command below |
+| `YOUTUBE_API_KEY` | Your server-side YouTube Data API key |
+| `DOOMSCROLLER_BETA_SEARCHES_PER_DAY` | Optional. Defaults to 60 search requests per process day across all guests |
+
+```bash
+python -c 'import secrets; print(secrets.token_urlsafe(24))'
+```
+
+The container uses the host's `PORT` environment variable and defaults to
+`8080`. A status-only endpoint is available at `/healthz` on the configured
+host. The preview admits eight active browsers at a time and limits each guest
+session to ten search requests per Pacific day. A search for another page
+counts as a request. The local counters reset on a process restart. Google's
+project quota also applies.
+
+Once deployed, send the HTTPS link and invite code to friends. Verify with two
+browser profiles and two different topics. Switch or stop one feed and check
+that the other continues independently.
+
+To try the same server locally, first install `backend/beta-requirements.txt`
+and set the three required environment variables in your shell. Use
+`http://127.0.0.1:8080` as the origin for this loopback run:
+
+```bash
+cd backend
+python -m gunicorn --bind 127.0.0.1:8080 --workers 1 --threads 32 --no-control-socket 'hosted_beta:create_app()'
+```

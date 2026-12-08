@@ -66,11 +66,11 @@ class YouTubeClient:
         raise YouTubeAPIError(message)
 
     def _get(self, endpoint: str, params: dict[str, Any]) -> dict[str, Any]:
-        request_params = {**params, "key": self.api_key}
         response = self.session.get(
-            f"{self.BASE_URL}/{endpoint}", params=request_params, timeout=15
+            f"{self.BASE_URL}/{endpoint}", params=params,
+            headers={"X-Goog-Api-Key": self.api_key}, timeout=15, allow_redirects=False,
         )
-        if not response.ok:
+        if not 200 <= response.status_code < 300:
             try:
                 error = response.json()
             except ValueError:

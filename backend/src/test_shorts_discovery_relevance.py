@@ -11,7 +11,7 @@ from src.youtube_client import YouTubeClient
 
 
 class FakeResponse:
-    ok = True
+    status_code = 200
     text = ""
     def __init__(self, payload): self.payload = payload
     def json(self): return self.payload
@@ -19,8 +19,8 @@ class FakeResponse:
 
 class FakeHTTP:
     def __init__(self): self.calls = []
-    def get(self, url, *, params, timeout):
-        self.calls.append(dict(params))
+    def get(self, url, *, params, headers, timeout, allow_redirects):
+        self.calls.append((dict(params), headers, allow_redirects))
         return FakeResponse({"items": []})
 
 
@@ -69,7 +69,10 @@ class ShortsRelevanceTests(unittest.TestCase):
         http = FakeHTTP()
         client.session = http
         client.search_shorts("Cars", max_results=12)
-        params = http.calls[0]
+        params, headers, allow_redirects = http.calls[0]
+        self.assertNotIn("key", params)
+        self.assertEqual(headers["X-Goog-Api-Key"], "unit-test")
+        self.assertFalse(allow_redirects)
         self.assertEqual(params["videoCategoryId"], "2")
         self.assertEqual(params["videoDuration"], "short")
         self.assertEqual(params["videoEmbeddable"], "true")

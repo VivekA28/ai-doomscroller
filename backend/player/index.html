@@ -375,7 +375,7 @@
       el('start-session').textContent = active ? 'Change topic' : 'Start session';
       el('stop').disabled = !active || state === 'stopping' || sessionBusy;
       el('reset-preferences').hidden = !browserSession.personalized_feed;
-      el('history-import').hidden = !browserSession.personalized_feed;
+      el('history-import').hidden = !browserSession.personalized_feed || browserSession.hosted_beta;
       el('reset-preferences').disabled = sessionBusy;
       el('seed-likes').hidden = !browserSession.personalized_feed || !browserSession.account_connected;
       el('seed-likes').disabled = accountBusy;
@@ -404,8 +404,8 @@
       const connected = Boolean(browserSession?.account_connected);
       const ready = connected && !accountBusy && playerReady && activeCommandId &&
         !pendingCommandId && !feedWaiting && !feedAnimating && !sessionStopping;
-      el('youtube-account').hidden = !browserSession;
-      el('connect-youtube').hidden = connected;
+      el('youtube-account').hidden = !browserSession || browserSession.hosted_beta;
+      el('connect-youtube').hidden = connected || !browserSession || browserSession.hosted_beta;
       el('connect-youtube').disabled = accountBusy;
       el('seed-likes').disabled = accountBusy;
       el('disconnect-youtube').hidden = !connected;
@@ -660,6 +660,11 @@
       const generation = requestGeneration;
       try {
         const response = await fetch('/api/session', {cache: 'no-store'});
+        if (response.status === 401) {
+          sessionNotice = 'Your beta session expired. Reload this page to enter your invite code.';
+          renderSession();
+          return;
+        }
         if (!response.ok || generation !== requestGeneration || sessionBusy) return;
         const status = await response.json();
         if (generation !== requestGeneration || sessionBusy) return;
@@ -1192,6 +1197,11 @@
       while (polling) {
         try {
           const response = await fetch('/api/next-command', { cache: 'no-store' });
+          if (response.status === 401) {
+            polling = false;
+            el('connection').textContent = 'Beta session expired. Reload to enter your invite code.';
+            return;
+          }
           if (!response.ok) throw new Error(`HTTP ${response.status}`);
           const body = await response.json();
           if (body.command) await executeCommand(body.command);
