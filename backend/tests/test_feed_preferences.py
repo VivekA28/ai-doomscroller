@@ -1,5 +1,7 @@
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 from src.feed_preferences import FeedPreferences
@@ -34,3 +36,22 @@ class FeedPreferencesTests(unittest.TestCase):
 
             reopened.clear()
             self.assertEqual(reopened.rank(candidates, {"watch"}), candidates)
+
+    def test_watch_seconds_are_persisted_and_likes_only_seed_this_run(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "prefs.sqlite3"
+            profile = FeedPreferences(path)
+            viewed = clip("viewed", "Miata garage", "Tuner Lab")
+            profile.rank([viewed], set())
+            profile.playback("viewed", "left", 13.5)
+            with closing(sqlite3.connect(path)) as connection:
+                self.assertEqual(connection.execute("SELECT seconds, duration FROM watch_time").fetchone(), (13.5, 20))
+
+            outsider = clip("neutral", "Art drawing", "Workshop")
+            seed = clip("liked", "Jazz improvisation", "Jazz Studio")
+            match = clip("match", "Jazz piano", "Jazz Studio")
+            self.assertEqual(profile.set_like_seeds([seed]), 1)
+            self.assertEqual(profile.rank([outsider, match], set())[0], match)
+            self.assertEqual(FeedPreferences(path).rank([outsider, match], set())[0], outsider)
+            profile.forget_like_seed(seed.video_id)
+            self.assertEqual(profile.rank([outsider, match], set())[0], outsider)

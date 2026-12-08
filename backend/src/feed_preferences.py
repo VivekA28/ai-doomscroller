@@ -22,6 +22,8 @@ class FeedPreferences:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.path = path
         self._lock = Lock()
+        self._like_seeds: dict[str, dict[str, float]] = {}
+        self._history_seeds: dict[str, dict[str, float]] = {}
         self._candidates: OrderedDict[str, tuple[dict[str, float], int | None]] = OrderedDict()
         with closing(sqlite3.connect(path)) as connection, connection:
             connection.execute("""
@@ -30,7 +32,31 @@ class FeedPreferences:
                     PRIMARY KEY (video, signal)
                 )
             """)
-            connection.execute("DELETE FROM feedback WHERE at < ?", (time.time() - _RETENTION,))
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS watch_time (
+                    video TEXT PRIMARY KEY, seconds REAL, duration REAL, at REAL
+                )
+            """)
+            self._expire(connection, time.time())
+
+    @staticmethod
+    def _expire(connection, now):
+        connection.execute("DELETE FROM feedback WHERE at < ?", (now - _RETENTION,))
+        connection.execute("DELETE FROM watch_time WHERE at < ?", (now - _RETENTION,))
+
+    def set_like_seeds(self, candidates: list[VideoCandidate]) -> int:
+        with self._lock:
+            self._like_seeds = {candidate.video_id: self._features(candidate) for candidate in candidates}
+            return len(self._like_seeds)
+
+    def set_history_seeds(self, candidates: list[VideoCandidate]) -> int:
+        with self._lock:
+            self._history_seeds = {candidate.video_id: self._features(candidate) for candidate in candidates}
+            return len(self._history_seeds)
+
+    def forget_like_seed(self, video: str) -> None:
+        with self._lock:
+            self._like_seeds.pop(video, None)
 
     @staticmethod
     def _features(candidate: VideoCandidate) -> dict[str, float]:
@@ -58,23 +84,39 @@ class FeedPreferences:
                     (video, signal, json.dumps(details[0]), weight, time.time()),
                 )
 
-    def playback(self, video: str, state: str, current_time) -> None:
+    def playback(self, video: str, state: str, watched_seconds) -> None:
         with self._lock:
             details = self._candidates.get(video)
         if details is None:
             return
-        duration = details[1]
-        if state == "ended":
-            self.learn(video, "watch", 1.0)
-        elif state == "skipped" and isinstance(current_time, (int, float)) and math.isfinite(current_time):
-            weight = -1.0 if current_time <= 3 else (0.4 if duration and current_time >= 0.75 * duration else 0.0)
-            self.learn(video, "watch", weight)
+        features, duration = details
+        if (isinstance(watched_seconds, bool) or not isinstance(watched_seconds, (int, float))
+                or not 0 <= watched_seconds <= 600):
+            return
+        seconds = min(watched_seconds, duration) if duration else watched_seconds
+        fraction = seconds / duration if duration else min(1.0, seconds / 30)
+        if state == "skipped" and seconds <= 3 and fraction < 0.6:
+            weight = -1.0
+        elif seconds == 0 or (state == "left" and seconds < 2):
+            return
+        else:
+            # Fraction prevents very short clips from being penalized purely for length.
+            weight = 2.0 * fraction - 0.65
+        now = time.time()
+        with closing(sqlite3.connect(self.path)) as connection, connection:
+            connection.execute("INSERT OR REPLACE INTO watch_time VALUES (?, ?, ?, ?)",
+                               (video, seconds, duration, now))
+            connection.execute("INSERT OR REPLACE INTO feedback VALUES (?, ?, ?, ?, ?)",
+                               (video, "watch", json.dumps(features), weight, now))
 
     def clear(self) -> None:
+        self.set_like_seeds([])
+        self.set_history_seeds([])
         with closing(sqlite3.connect(self.path)) as connection, connection:
             connection.execute("DELETE FROM feedback")
+            connection.execute("DELETE FROM watch_time")
 
-    def rank(self, candidates: list[VideoCandidate], recent: set[str]) -> list[VideoCandidate]:
+    def rank(self, candidates: list[VideoCandidate], recent: set[str], *, explore: bool = True) -> list[VideoCandidate]:
         features = {candidate.video_id: self._features(candidate) for candidate in candidates}
         with self._lock:
             for candidate in candidates:
@@ -82,17 +124,30 @@ class FeedPreferences:
                 self._candidates.move_to_end(candidate.video_id)
             while len(self._candidates) > 1000:
                 self._candidates.popitem(last=False)
+            historical = set(self._history_seeds) | set(self._like_seeds)
+            seeds = {video: (terms, 0.12) for video, terms in self._history_seeds.items()}
+            seeds.update({video: (terms, 0.25) for video, terms in self._like_seeds.items()})
 
         now = time.time()
         weights: dict[str, float] = defaultdict(float)
         with closing(sqlite3.connect(self.path)) as connection, connection:
-            connection.execute("DELETE FROM feedback WHERE at < ?", (now - _RETENTION,))
-            rows = connection.execute("SELECT features, weight, at FROM feedback ORDER BY at DESC LIMIT 1000")
-            for terms, weight, at in rows:
-                terms = json.loads(terms)
-                decay = 0.5 ** (max(0, now - at) / (14 * _DAY))
-                for term, importance in terms.items():
-                    weights[term] += weight * decay * importance / math.sqrt(max(1, len(terms)))
+            self._expire(connection, now)
+            rows = list(connection.execute(
+                "SELECT video, signal, features, weight, at FROM feedback ORDER BY at DESC LIMIT 1000"
+            ))
+            historical.update(video for (video,) in connection.execute("SELECT video FROM watch_time"))
+        historical.update(video for video, signal, *_ in rows if signal == "watch")
+        recent = recent | historical
+        for video, signal, terms, weight, at in rows:
+            if signal in ("watch", "like"):
+                seeds.pop(video, None)
+            terms = json.loads(terms)
+            decay = 0.5 ** (max(0, now - at) / (14 * _DAY))
+            for term, importance in terms.items():
+                weights[term] += weight * decay * importance / math.sqrt(max(1, len(terms)))
+        for terms, seed_weight in seeds.values():
+            for term, importance in terms.items():
+                weights[term] += seed_weight * importance / math.sqrt(max(1, len(terms)))
         if not weights:
             return candidates
 
@@ -105,6 +160,8 @@ class FeedPreferences:
         repeats = [item for item in candidates if item.video_id in recent]
         # Keep one in four slots in the discovery order so the feed can learn new interests.
         ranked = sorted(fresh, key=score, reverse=True)
+        if not explore:
+            return ranked + repeats
         remaining = {item.video_id for item in fresh}
         discovery = iter(fresh)
         preferred = iter(ranked)

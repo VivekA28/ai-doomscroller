@@ -16,15 +16,18 @@ import threading
 import time
 import uuid
 import webbrowser
+from collections.abc import Callable
 from collections import OrderedDict, deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
 
+from src.candidate_builder import build_candidate
 from src.models import VideoCandidate
-from src.platform_adapter import AdapterInfrastructureError
+from src.platform_adapter import AdapterInfrastructureError, PlatformAdapterError
 from src.youtube_account import AccountError, YouTubeAccount
+from src.youtube_adapter import call_with_youtube_error_translation
 from src.feed_preferences import FeedPreferences
 from src.youtube_credentials import CredentialVault
 
@@ -75,6 +78,7 @@ class LocalPlayerBridge:
         self.youtube_account: YouTubeAccount | None = None
         self.youtube_vault: CredentialVault | None = None
         self.preferences: FeedPreferences | None = None
+        self.preference_video_lookup: Callable[[list[str]], dict] | None = None
         self._session_cancelled = False
         self._browser_session_id = 0
         self._next_preview: dict[str, str] | None = None
@@ -315,13 +319,16 @@ class LocalPlayerBridge:
         )
         return command_id
 
-    def rank_candidates(self, candidates, recent):
+    def rank_candidates(self, candidates, recent, *, explore=True):
         if self.preferences is not None:
             try:
-                return self.preferences.rank(candidates, recent)
+                return self.preferences.rank(candidates, recent, explore=explore)
             except (OSError, sqlite3.Error):
                 logger.warning("Could not read local feed preferences.")
         return candidates
+
+    def rank_upcoming(self, candidates):
+        return self.rank_candidates(candidates, set(self.recent_video_ids()), explore=False)
 
     def _learn_preference(self, method: str, *args) -> None:
         if self.preferences is not None:
@@ -364,6 +371,10 @@ class LocalPlayerBridge:
                     if len(self._recent_videos) > _RECENT_VIDEO_LIMIT:
                         self._recent_videos.popitem(last=False)
 
+            if (video_id and not self._session_cancelled and not pending["finished"].is_set()
+                    and event_type == "watch_summary"):
+                self._learn_preference("playback", video_id, "left", payload.get("watch_seconds"))
+
             if event_type == "command_result" and not pending["event"].is_set():
                 pending["result"] = dict(payload)
                 pending["event"].set()
@@ -377,7 +388,8 @@ class LocalPlayerBridge:
                 and not pending["finished"].is_set()
             ):
                 if video_id and not self._session_cancelled and player_state in ("ended", "skipped"):
-                    self._learn_preference("playback", video_id, player_state, payload.get("current_time"))
+                    seconds = payload.get("watch_seconds", payload.get("current_time"))
+                    self._learn_preference("playback", video_id, player_state, seconds)
                 pending["completion"] = dict(payload)
                 pending["finished"].set()
 
@@ -477,7 +489,14 @@ class LocalPlayerBridge:
                     return True
                 if self.path == "/api/youtube/disconnect":
                     account.disconnect()
+                    if bridge.preferences is not None:
+                        bridge.preferences.set_like_seeds([])
                     self._send_json(200, {"disconnected": True})
+                elif self.path == "/api/youtube/seed-likes":
+                    if bridge.preferences is None:
+                        raise ValueError("Local feed personalization is off.")
+                    count = bridge.preferences.set_like_seeds(account.liked_videos())
+                    self._send_json(200, {"count": count})
                 elif self.path == "/api/youtube/playlists":
                     self._send_json(200, {"playlists": account.playlists()})
                 elif self.path == "/api/youtube/create-playlist":
@@ -503,6 +522,8 @@ class LocalPlayerBridge:
                             raise ValueError("Invalid Like state.")
                         account.set_rating(video_id, "like" if liked else "none")
                         bridge._learn_preference("action", video_id, "like", 2.0 if liked else 0.0)
+                        if not liked and bridge.preferences is not None:
+                            bridge.preferences.forget_like_seed(video_id)
                         self._send_json(200, {"liked": liked})
                         return True
                     playlist_id = payload.get("playlist_id")
@@ -521,6 +542,28 @@ class LocalPlayerBridge:
                 else:
                     self._send_json(404, {"error": "Not found"})
                 return True
+
+            def _import_watch_history(self, payload: dict) -> None:
+                if bridge.preferences is None or bridge.preference_video_lookup is None:
+                    raise ValueError("Local feed personalization is off.")
+                ids = payload.get("video_ids")
+                if not isinstance(ids, list) or not 1 <= len(ids) <= 50:
+                    raise ValueError("Choose a watch history export with YouTube video links.")
+                for video_id in ids:
+                    bridge._validate_video_id(video_id)
+                try:
+                    data = call_with_youtube_error_translation(
+                        lambda: bridge.preference_video_lookup(list(dict.fromkeys(ids)))
+                    )
+                except PlatformAdapterError as error:
+                    raise AccountError("Could not look up YouTube history videos. Try again.") from error
+                candidates = []
+                for item in data.get("items", []):
+                    try:
+                        candidates.append(build_candidate(item))
+                    except (ValueError, KeyError, TypeError):
+                        continue
+                self._send_json(200, {"count": bridge.preferences.set_history_seeds(candidates)})
 
             def do_GET(self) -> None:  # noqa: N802 - stdlib handler API
                 if bridge.browser_session is not None:
@@ -565,6 +608,9 @@ class LocalPlayerBridge:
                     payload = self._read_json()
                     if session is not None:
                         if self._account_action(payload):
+                            return
+                        if self.path == "/api/session/import-watch-history":
+                            self._import_watch_history(payload)
                             return
                         if self.path == "/api/session/reset-preferences":
                             if bridge.preferences is not None:

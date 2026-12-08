@@ -126,6 +126,7 @@ def main() -> int:
         discovery = YouTubeAdapter(pipeline)
         adapter = LiveYouTubeAdapter(
             discovery, bridge,
+            rank_upcoming=bridge.rank_upcoming if bridge.preferences is not None and args.planner == "local" else None,
             prepare_next=bridge.prepare_next if args.browser_session and args.planner == "local" else None,
         )
         planner = build_resilient_planner(args.planner, on_event=print_planner_event)
@@ -139,6 +140,7 @@ def main() -> int:
             state_dir = Path(os.getenv("XDG_STATE_HOME") or (Path.home() / ".local/state"))
             try:
                 bridge.preferences = FeedPreferences(state_dir / "doomscroller" / "shorts.sqlite3")
+                bridge.preference_video_lookup = YouTubeClient(quota_tracker=browser_quota).get_videos
             except (OSError, sqlite3.Error):
                 print("Could not open the local preferences database. Personalization is off.", flush=True)
         vault = open_vault()

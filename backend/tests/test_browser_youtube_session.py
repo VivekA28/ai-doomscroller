@@ -74,6 +74,27 @@ class BrowserYouTubeSessionTests(unittest.TestCase):
             time.sleep(0.02)
         self.fail(f"Session did not reach {expected}: {status}")
 
+    def test_history_import_resolves_only_validated_video_ids(self):
+        preferences = Mock()
+        preferences.set_history_seeds.return_value = 1
+        self.bridge.preferences = preferences
+        lookup = Mock(return_value={"items": [{
+            "id": self.first,
+            "snippet": {"title": "A Short", "channelTitle": "A creator"},
+            "contentDetails": {"duration": "PT20S"},
+        }]})
+        self.bridge.preference_video_lookup = lookup
+
+        endpoint = "/api/session/import-watch-history"
+        with self.assertRaises(HTTPError) as invalid:
+            self.request(endpoint, {"video_ids": ["invalid"]})
+        self.assertEqual(invalid.exception.code, 400)
+        lookup.assert_not_called()
+        self.assertEqual(self.request(endpoint, {"video_ids": [self.first, self.first]}),
+                         (200, {"count": 1}))
+        lookup.assert_called_once_with([self.first])
+        self.assertEqual(preferences.set_history_seeds.call_args.args[0][0].video_id, self.first)
+
     def test_connect_can_load_desktop_oauth_client_from_local_browser(self):
         connect = "/api/youtube/connect"
         client = {"installed": {"client_id": "test-client", "client_secret": "test-secret"}}

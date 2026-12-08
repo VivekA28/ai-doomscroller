@@ -73,6 +73,26 @@ class LiveYouTubeAdapterRecoveryTests(unittest.TestCase):
         bridge = FakeBridge(failures)
         return LiveYouTubeAdapter(discovery, bridge), bridge
 
+    def test_recent_feedback_reranks_after_the_prepared_clip(self):
+        clips = [make_candidate(str(index) * 11, str(index)) for index in range(1, 6)]
+        prepared = []
+        prefer_later_clip = False
+
+        def rank(candidates):
+            if prefer_later_clip:
+                return sorted(candidates, key=lambda candidate: candidate.video_id == "44444444444", reverse=True)
+            return candidates
+
+        adapter = LiveYouTubeAdapter(FakeDiscovery(clips), FakeBridge(),
+                                     prepare_next=prepared.append, rank_upcoming=rank)
+        adapter.search("clips")
+        self.assertEqual(adapter.open(clips[0].video_id), clips[0])
+        self.assertEqual(prepared[-1], clips[1])
+        prefer_later_clip = True
+        self.assertEqual(adapter.scroll(), clips[1])
+        self.assertEqual(prepared[-1], clips[3])
+        self.assertEqual(adapter.scroll(), clips[3])
+
     def test_open_skips_error_150_and_returns_actual_playable_candidate(self):
         adapter, bridge = self.make_adapter({
             self.first.video_id: "YouTube player error 150: owner blocks embedded playback"

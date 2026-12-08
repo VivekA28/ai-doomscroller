@@ -11,6 +11,9 @@ from urllib.parse import urlencode
 
 import requests
 
+from src.candidate_builder import build_candidate
+from src.models import VideoCandidate
+
 _SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl"
 _AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 _TOKEN_URL = "https://oauth2.googleapis.com/token"
@@ -165,6 +168,21 @@ class YouTubeAccount:
             return payload
         except (requests.RequestException, ValueError) as error:
             raise AccountError("YouTube could not complete the request. Try again.") from error
+
+    def liked_videos(self) -> list[VideoCandidate]:
+        with self._lock:
+            payload = self._request("GET", "/videos", params={
+                "part": "snippet,contentDetails", "myRating": "like", "maxResults": 50,
+            })
+        if payload is None or not isinstance(payload.get("items"), list):
+            raise AccountError("YouTube returned no usable liked-video data.")
+        candidates = []
+        for item in payload["items"]:
+            try:
+                candidates.append(build_candidate(item))
+            except (KeyError, TypeError, ValueError):
+                continue
+        return candidates
 
     def rating(self, video_id: str) -> str:
         with self._lock:

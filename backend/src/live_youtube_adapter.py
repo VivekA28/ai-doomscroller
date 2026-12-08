@@ -53,10 +53,13 @@ class LiveYouTubeAdapter(PlatformAdapter):
         bridge,
         *,
         prepare_next: Callable[[VideoCandidate | None], None] | None = None,
+        rank_upcoming: Callable[[list[VideoCandidate]], list[VideoCandidate]] | None = None,
     ) -> None:
         self.discovery = discovery
         self.bridge = bridge
         self.prepare_next = prepare_next
+        self.rank_upcoming = rank_upcoming
+        self._prepared_id: str | None = None
         self._known: dict[str, VideoCandidate] = {}
         self._feed_ids: list[str] = []
         self._viewed_ids: set[str] = set()
@@ -113,7 +116,9 @@ class LiveYouTubeAdapter(PlatformAdapter):
                 "No candidates are available; SEARCH for a topic first."
             )
 
-        if self._current_id in self._feed_ids:
+        if self._prepared_id is not None:
+            start_id = self._prepared_id
+        elif self._current_id in self._feed_ids:
             current_index = self._feed_ids.index(self._current_id)
             next_index = (current_index + 1) % len(self._feed_ids)
             start_id = self._feed_ids[next_index]
@@ -133,6 +138,7 @@ class LiveYouTubeAdapter(PlatformAdapter):
 
     def back_with_outcome(self) -> PlaybackOutcome:
         """Return to the previous playable video and report a typed outcome."""
+        self._prepared_id = None
         newly_unavailable: set[str] = set()
         while self._back_stack:
             previous_id = self._back_stack.pop()
@@ -230,14 +236,22 @@ class LiveYouTubeAdapter(PlatformAdapter):
         ordered_ids = self._feed_ids[start_index:] + self._feed_ids[:start_index]
         newly_unavailable: set[str] = set()
 
-        eligible = (
+        eligible = [
             candidate_id for candidate_id in ordered_ids
             if candidate_id not in self._viewed_ids and candidate_id not in self._unavailable_ids
-        )
-        candidate_id = next(eligible, None)
-        while candidate_id is not None:
-            following_id = next(eligible, None)
+        ]
+        while eligible:
+            candidate_id, *eligible = eligible
             candidate = self._known[candidate_id]
+            # The already prepared clip plays first. Rerank its successors using the latest feedback.
+            if self.rank_upcoming is not None and eligible:
+                ranked = self.rank_upcoming([self._known[item_id] for item_id in eligible])
+                if len(self._viewed_ids) % 4 == 2:
+                    recent_ids = [*self._back_stack[-3:], self._current_id, candidate_id]
+                    recent_channels = [self._known[item_id].channel for item_id in recent_ids if item_id in self._known]
+                    ranked[:5] = sorted(ranked[:5], key=lambda item: recent_channels.count(item.channel))
+                eligible = [item.video_id for item in ranked]
+            following_id = eligible[0] if eligible else None
             if self.prepare_next is not None:
                 self.prepare_next(self._known[following_id] if following_id is not None else None)
             try:
@@ -246,7 +260,6 @@ class LiveYouTubeAdapter(PlatformAdapter):
                 if self._is_video_unavailable_error(exc):
                     self._unavailable_ids.add(candidate_id)
                     newly_unavailable.add(candidate_id)
-                    candidate_id = following_id
                     continue
                 translated = self._translate_bridge_error(exc)
                 return PlaybackOutcome(
@@ -255,6 +268,7 @@ class LiveYouTubeAdapter(PlatformAdapter):
                     error=translated,
                     message=str(translated),
                 )
+            self._prepared_id = following_id if self.rank_upcoming is not None else None
             return PlaybackOutcome(
                 status=PlaybackStatus.OPENED,
                 item=candidate,

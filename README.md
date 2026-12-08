@@ -66,11 +66,20 @@ and save the Short. New playlists default to Private.
 
 ## Personalized feed
 
-Doomscroller reranks fresh Shorts within the current topic when fetching a
-candidate batch. Completed watches, likes, and saves boost similar titles,
-tags, and creators. Skips within three seconds lower their priority. The feed
-reserves a slot in each group of four for discovery. Removing a like or save
-clears that signal.
+Doomscroller measures how many seconds a Short actually plays in view and
+compares that with the clip's length. It learns from quick skips, partial
+watches, full watches, likes, and saves. A seek does not count as watch time.
+The local planner reranks the upcoming queue after feedback while keeping the
+already prepared clip. Discovery slots favor creators you have seen less.
+Removing a like or save clears that signal.
+
+Signed-in users can select **Use YouTube likes for this run** to seed the feed
+with up to 50 previously liked videos from their connected account. For
+YouTube viewing history, export YouTube activity as JSON using Google Takeout
+and choose `watch-history.json` under **Import YouTube watch history**. The
+browser reads the file and sends up to 50 video IDs to the local backend for
+metadata lookup. Imports seed the feed for this run and are cleared on reset
+or restart. Disconnecting YouTube also clears the imported likes.
 
 Preferences belong to the local Doomscroller installation, including guest
 playback. They are stored separately from YouTube credentials, expire after
