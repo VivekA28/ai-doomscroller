@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import sqlite3
 import time
 import webbrowser
 from itertools import cycle
@@ -24,12 +25,14 @@ from src.agent_action import ActionType, AgentAction
 from src.browser_youtube_session import BrowserYouTubeSession, RefillPlanner
 from src.candidate_pipeline import CandidatePipeline
 from src.executor import ActionExecutor
+from src.feed_preferences import FeedPreferences
 from src.local_player_bridge import LocalPlayerBridge
 from src.quota import QuotaTracker
 from src.resilient_planner import build_resilient_planner
 from src.topic_relevance import is_session_topic_match, is_topic_relevant
 from src.youtube_account import AccountError, YouTubeAccount
 from src.youtube_adapter import YouTubeAdapter
+from src.youtube_credentials import open_vault
 from src.youtube_client import YouTubeClient
 from src.live_youtube_adapter import LiveYouTubeAdapter
 
@@ -117,6 +120,7 @@ def main() -> int:
             YouTubeClient(quota_tracker=browser_quota, search_order=search_order),
             recent_video_ids=bridge.recent_video_ids if args.browser_session else None,
             paginate=args.browser_session,
+            rank_candidates=bridge.rank_candidates if bridge.preferences is not None else None,
             topic_filter=is_session_topic_match if args.browser_session else is_topic_relevant,
         )
         discovery = YouTubeAdapter(pipeline)
@@ -131,10 +135,29 @@ def main() -> int:
 
     if args.browser_session:
         bridge.browser_session = BrowserYouTubeSession(bridge, make_run, args.max_steps)
-        oauth_file = os.getenv("YOUTUBE_OAUTH_CLIENT_FILE")
-        if oauth_file:
+        if os.getenv("DOOMSCROLLER_PERSONALIZE") != "0":
+            state_dir = Path(os.getenv("XDG_STATE_HOME") or (Path.home() / ".local/state"))
             try:
-                bridge.youtube_account = YouTubeAccount(oauth_file)
+                bridge.preferences = FeedPreferences(state_dir / "doomscroller" / "shorts.sqlite3")
+            except (OSError, sqlite3.Error):
+                print("Could not open the local preferences database. Personalization is off.", flush=True)
+        vault = open_vault()
+        remembered = None
+        if vault:
+            try:
+                saved = vault.load()
+                remembered = saved if isinstance(saved, dict) else None
+            except Exception:
+                vault = None
+        bridge.youtube_vault = vault
+        if vault is None:
+            print("No usable system keyring. YouTube sign-in will be session-only.", flush=True)
+        oauth_config = os.getenv("YOUTUBE_OAUTH_CLIENT_FILE")
+        if not oauth_config and remembered:
+            oauth_config = {"installed": remembered}
+        if oauth_config:
+            try:
+                bridge.youtube_account = YouTubeAccount(oauth_config, vault=vault, remembered=remembered)
             except AccountError as error:
                 print(error, flush=True)
 

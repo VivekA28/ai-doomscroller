@@ -46,17 +46,37 @@ vertical viewer may also display short landscape videos.
 
 ## Optional YouTube account
 
-Create a **Desktop app** OAuth client in the Google Cloud project that has
-the YouTube Data API enabled. If your consent screen is in testing, add your
-Google account as a test user. Keep the downloaded OAuth JSON outside the
-repository and set `YOUTUBE_OAUTH_CLIENT_FILE` in `backend/.env` to its path.
-Restart the runner and choose **Connect YouTube** in browser mode. Google
-handles sign-in and consent. The access token is held in memory, so you may
-need to reconnect when it expires or when the runner restarts.
+In the Google Cloud project with **YouTube Data API v3** enabled, open
+[Google Auth Platform clients](https://console.cloud.google.com/auth/clients).
+Create a **Desktop app** OAuth client and download its JSON. If your app is in
+Testing, add your Google account under **Audience → Test users**.
 
-**Like** rates the current video. **Save to playlist** lets you choose from
-the first 50 playlists on the connected account. The app sends either write
-only when you click its corresponding control.
+Choose **Sign in to YouTube**, select the downloaded client JSON if needed,
+and continue to Google. With a supported system keyring, sign in once after
+installing the updated requirements. Doomscroller remembers the OAuth client
+and refresh token in the keyring and restores the connection after restart.
+**Disconnect YouTube** removes the saved credentials. If no supported keyring
+is available, sign-in lasts for the current run. To reuse just the app client,
+point `YOUTUBE_OAUTH_CLIENT_FILE` in `backend/.env` to a JSON file outside the repo.
+
+**Like** shows your current YouTube rating. Select it again to remove the like.
+**Save** lets you add or remove a Short from one of your YouTube playlists.
+Use **New playlist** to choose a name and visibility, then create the playlist
+and save the Short. New playlists default to Private.
+
+## Personalized feed
+
+Doomscroller reranks fresh Shorts within the current topic when fetching a
+candidate batch. Completed watches, likes, and saves boost similar titles,
+tags, and creators. Skips within three seconds lower their priority. The feed
+reserves a slot in each group of four for discovery. Removing a like or save
+clears that signal.
+
+Preferences belong to the local Doomscroller installation, including guest
+playback. They are stored separately from YouTube credentials, expire after
+30 days, and come from activity in Doomscroller. Use **Reset feed preferences**
+in the browser to clear them, or set `DOOMSCROLLER_PERSONALIZE=0` in
+`backend/.env` and restart to turn learning and ranking off.
 
 ## Tests
 

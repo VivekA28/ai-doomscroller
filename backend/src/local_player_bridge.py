@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import sqlite3
 import threading
 import time
 import uuid
@@ -24,6 +25,8 @@ from urllib.parse import parse_qs, urlsplit
 from src.models import VideoCandidate
 from src.platform_adapter import AdapterInfrastructureError
 from src.youtube_account import AccountError, YouTubeAccount
+from src.feed_preferences import FeedPreferences
+from src.youtube_credentials import CredentialVault
 
 if TYPE_CHECKING:
     from src.browser_youtube_session import BrowserYouTubeSession
@@ -70,6 +73,8 @@ class LocalPlayerBridge:
         )
         self.browser_session: BrowserYouTubeSession | None = None
         self.youtube_account: YouTubeAccount | None = None
+        self.youtube_vault: CredentialVault | None = None
+        self.preferences: FeedPreferences | None = None
         self._session_cancelled = False
         self._browser_session_id = 0
         self._next_preview: dict[str, str] | None = None
@@ -310,6 +315,24 @@ class LocalPlayerBridge:
         )
         return command_id
 
+    def rank_candidates(self, candidates, recent):
+        if self.preferences is not None:
+            try:
+                return self.preferences.rank(candidates, recent)
+            except (OSError, sqlite3.Error):
+                logger.warning("Could not read local feed preferences.")
+        return candidates
+
+    def _learn_preference(self, method: str, *args) -> None:
+        if self.preferences is not None:
+            try:
+                if method == "playback":
+                    self.preferences.playback(*args)
+                else:
+                    self.preferences.learn(*args)
+            except (OSError, sqlite3.Error):
+                logger.warning("Could not update local feed preferences.")
+
     def _record_event(self, payload: dict[str, Any]) -> None:
         with self._lock:
             self._status.update(
@@ -353,6 +376,8 @@ class LocalPlayerBridge:
                 )
                 and not pending["finished"].is_set()
             ):
+                if video_id and not self._session_cancelled and player_state in ("ended", "skipped"):
+                    self._learn_preference("playback", video_id, player_state, payload.get("current_time"))
                 pending["completion"] = dict(payload)
                 pending["finished"].set()
 
@@ -406,6 +431,7 @@ class LocalPlayerBridge:
                     **bridge.browser_session.status(),
                     "account_configured": account is not None,
                     "account_connected": account.connected() if account else False,
+                    "personalized_feed": bridge.preferences is not None,
                 })
 
             def _oauth_callback(self, query: str) -> None:
@@ -431,30 +457,67 @@ class LocalPlayerBridge:
             def _account_action(self, payload: dict) -> bool:
                 if not self.path.startswith("/api/youtube/"):
                     return False
+                if self.path == "/api/youtube/connect":
+                    with bridge._lock:
+                        account = bridge.youtube_account
+                        if account is None:
+                            config = payload.get("client")
+                            if not isinstance(config, dict):
+                                raise ValueError("Choose a Google Desktop OAuth client JSON file.")
+                            try:
+                                account = YouTubeAccount(config, vault=bridge.youtube_vault)
+                            except AccountError as error:
+                                raise ValueError(str(error)) from error
+                            bridge.youtube_account = account
+                    self._send_json(200, {"url": account.begin(bridge.url + "api/youtube/callback")})
+                    return True
                 account = bridge.youtube_account
                 if account is None:
                     self._send_json(404, {"error": "Configure a Google Desktop OAuth client first."})
                     return True
-                if self.path == "/api/youtube/connect":
-                    self._send_json(200, {"url": account.begin(bridge.url + "api/youtube/callback")})
-                elif self.path == "/api/youtube/disconnect":
+                if self.path == "/api/youtube/disconnect":
                     account.disconnect()
                     self._send_json(200, {"disconnected": True})
                 elif self.path == "/api/youtube/playlists":
                     self._send_json(200, {"playlists": account.playlists()})
-                elif self.path in ("/api/youtube/like", "/api/youtube/save"):
+                elif self.path == "/api/youtube/create-playlist":
+                    title, privacy = payload.get("title"), payload.get("privacy")
+                    if (not isinstance(title, str) or not 1 <= len(title.strip()) <= 150
+                            or any(character in title for character in "<>")):
+                        raise ValueError("Enter a playlist name from 1 to 150 characters (without < or >).")
+                    if privacy not in ("private", "unlisted", "public"):
+                        raise ValueError("Choose Private, Unlisted, or Public.")
+                    self._send_json(200, {"playlist": account.create_playlist(title.strip(), privacy)})
+                elif self.path in ("/api/youtube/rating", "/api/youtube/like", "/api/youtube/save",
+                                   "/api/youtube/membership", "/api/youtube/remove"):
                     video_id = payload.get("video_id")
                     bridge._validate_video_id(video_id)
                     if video_id != bridge.status().get("video_id"):
                         raise ValueError("The selected clip changed. Try again on the current clip.")
+                    if self.path.endswith("/rating"):
+                        self._send_json(200, {"liked": account.rating(video_id) == "like"})
+                        return True
                     if self.path.endswith("/like"):
-                        account.like(video_id)
-                    else:
-                        playlist_id = payload.get("playlist_id")
-                        if not isinstance(playlist_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", playlist_id):
-                            raise ValueError("Choose a YouTube playlist.")
+                        liked = payload.get("liked", True)
+                        if not isinstance(liked, bool):
+                            raise ValueError("Invalid Like state.")
+                        account.set_rating(video_id, "like" if liked else "none")
+                        bridge._learn_preference("action", video_id, "like", 2.0 if liked else 0.0)
+                        self._send_json(200, {"liked": liked})
+                        return True
+                    playlist_id = payload.get("playlist_id")
+                    if not isinstance(playlist_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", playlist_id):
+                        raise ValueError("Choose a YouTube playlist.")
+                    if self.path.endswith("/membership"):
+                        self._send_json(200, {"saved": account.is_saved(video_id, playlist_id)})
+                        return True
+                    save = self.path.endswith("/save")
+                    if save:
                         account.save(video_id, playlist_id)
-                    self._send_json(200, {"success": True})
+                    else:
+                        account.remove(video_id, playlist_id)
+                    bridge._learn_preference("action", video_id, f"save:{playlist_id}", 2.5 if save else 0.0)
+                    self._send_json(200, {"saved": save})
                 else:
                     self._send_json(404, {"error": "Not found"})
                 return True
@@ -502,6 +565,15 @@ class LocalPlayerBridge:
                     payload = self._read_json()
                     if session is not None:
                         if self._account_action(payload):
+                            return
+                        if self.path == "/api/session/reset-preferences":
+                            if bridge.preferences is not None:
+                                try:
+                                    bridge.preferences.clear()
+                                except (OSError, sqlite3.Error):
+                                    self._send_json(503, {"error": "Could not reset local preferences."})
+                                    return
+                            self._session_status(200)
                             return
                         if self.path == "/api/session/start":
                             session.start(payload.get("topic"))

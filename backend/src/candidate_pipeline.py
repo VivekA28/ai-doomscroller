@@ -19,6 +19,7 @@ class CandidatePipeline:
         shorts_only: bool = True,
         recent_video_ids: Callable[[], tuple[str, ...]] | None = None,
         paginate: bool = False,
+        rank_candidates: Callable[[list[VideoCandidate], set[str]], list[VideoCandidate]] | None = None,
         topic_filter: Callable[[dict, str], bool] = is_topic_relevant,
     ):
         self.youtube = youtube
@@ -27,6 +28,7 @@ class CandidatePipeline:
         self.recent_video_ids = recent_video_ids
         self.last_search_report: dict = {}
         self.paginate = paginate
+        self.rank_candidates = rank_candidates
         self.topic_filter = topic_filter
         self._active_query: str | None = None
         self._next_page: str | None = None
@@ -86,7 +88,10 @@ class CandidatePipeline:
                 new_candidates.append(candidate)
 
         if self.recent_video_ids is not None:
-            new_candidates = self._vary_order(new_candidates, self.recent_video_ids())
+            recent = self.recent_video_ids()
+            new_candidates = self._vary_order(new_candidates, recent)
+            if self.rank_candidates is not None:
+                new_candidates = self.rank_candidates(new_candidates, set(recent))
 
         self.last_search_report = {
             "query": query,

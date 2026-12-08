@@ -4,6 +4,7 @@ import unittest
 from threading import Event
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
 
 from src.agent import Agent
@@ -72,6 +73,31 @@ class BrowserYouTubeSessionTests(unittest.TestCase):
                 return status
             time.sleep(0.02)
         self.fail(f"Session did not reach {expected}: {status}")
+
+    def test_connect_can_load_desktop_oauth_client_from_local_browser(self):
+        connect = "/api/youtube/connect"
+        client = {"installed": {"client_id": "test-client", "client_secret": "test-secret"}}
+        payload = {"client": client}
+
+        with self.assertRaises(HTTPError) as cross_origin:
+            self.request(connect, payload, origin="https://unrelated.example")
+        self.assertEqual(cross_origin.exception.code, 403)
+        with self.assertRaises(HTTPError) as wrong_client_type:
+            self.request(connect, {"client": {"web": client["installed"]}})
+        self.assertEqual(wrong_client_type.exception.code, 400)
+        self.assertFalse(self.request("/api/session")[1]["account_configured"])
+
+        status, response = self.request(connect, payload)
+        self.assertEqual(status, 200)
+        self.assertEqual(set(response), {"url"})
+        auth = urlsplit(response["url"])
+        self.assertEqual(auth.hostname, "accounts.google.com")
+        self.assertEqual(parse_qs(auth.query)["redirect_uri"], [self.origin + "/api/youtube/callback"])
+        self.assertNotIn("test-secret", response["url"])
+        self.assertTrue(self.request("/api/session")[1]["account_configured"])
+        self.assertFalse(self.request("/api/session")[1]["account_connected"])
+        _, next_response = self.request(connect, {})
+        self.assertEqual(parse_qs(urlsplit(next_response["url"]).query)["client_id"], ["test-client"])
 
     def test_browser_starts_skips_and_finishes_session(self):
         status, _ = self.request("/api/session/start", {"topic": "JDM cars"})

@@ -83,10 +83,65 @@
     .notice { font-size: .92rem; }
     #browser-controls { border-color: #7c5851; }
     #start-session { background: #edb496; }
-    #playlist-form { margin-top: 8px; }
-    #playlist-form[hidden] { display: none; }
+    .feed-view { display: flex; justify-content: center; gap: 12px; }
+    .feed-view .player-stage { flex: 0 1 auto; margin: 0; }
+    .feed-actions { align-self: flex-end; flex: 0 0 52px; display: grid; gap: 8px; padding-bottom: 12px; }
+    .feed-actions[hidden] { display: none; }
+    .feed-actions button {
+      display: grid;
+      justify-items: center;
+      gap: 3px;
+      width: 52px;
+      padding: 0 0 3px;
+      background: transparent;
+      color: #f3f4f6;
+      font-size: .78rem;
+    }
+    .action-symbol {
+      display: grid;
+      place-items: center;
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      background: #2c303c;
+      border: 1px solid #4a5064;
+      color: #f0bdab;
+      font: 25px/1 system-ui, sans-serif;
+    }
+    .bookmark::before {
+      content: "";
+      width: 14px;
+      height: 19px;
+      background: currentColor;
+      clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 72%, 0 100%, 0 0, 15% 12%, 15% 73%, 50% 53%, 85% 73%, 85% 12%, 15% 12%);
+    }
+    #like-video[aria-pressed="true"] .action-symbol {
+      background: #edb496;
+      border-color: #edb496;
+      color: #201812;
+    }
+    #playlist-panel { margin: 12px auto 0; max-width: 440px; }
+    #playlist-panel h2 { margin: 0; }
+    #playlist-panel form { margin-top: 10px; }
+    #new-playlist-options { margin-top: 12px; }
+    #new-playlist-options summary { cursor: pointer; color: #edb496; }
+    #playlist-name { flex-basis: 100%; min-width: 0; }
+    #account-message:empty, #setup-error:empty { display: none; }
     #playlist { max-width: 100%; padding: 6px; }
-    #account-message:empty { display: none; }
+    #account-message { margin: 6px 0 0; overflow-wrap: anywhere; }
+    #account-setup {
+      width: min(460px, calc(100% - 28px));
+      padding: 20px;
+      border: 1px solid #464a56;
+      border-radius: 14px;
+      background: #191b21;
+      color: inherit;
+    }
+    #account-setup::backdrop { background: rgb(0 0 0 / 65%); }
+    #account-setup a { color: #edb496; }
+    #account-setup input { min-width: 0; width: 100%; }
+    #account-setup label { display: block; margin-bottom: 6px; }
+    #account-setup .controls { margin-top: 14px; }
     button:disabled { opacity: .5; cursor: default; }
     #session-activity { padding-left: 1.3rem; color: #d5d4db; line-height: 1.55; }
     #session-activity li { overflow-wrap: anywhere; }
@@ -103,7 +158,14 @@
       margin: 0 0 8px;
       padding: 8px 10px;
     }
-    body.browser-session #session-form { gap: 8px; }
+    body.browser-session #session-form { flex: 1; gap: 8px; }
+    .session-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    @media (max-width: 520px) {
+      .feed-view { gap: 6px; }
+      .feed-view .player-stage { min-width: 0; }
+      .feed-actions { flex-basis: 46px; }
+      .feed-actions button { width: 46px; }
+    }
     body.browser-session #topic { flex: 1 1 7rem; min-width: 0; }
     body.browser-session #session-message { margin: 4px 0 0; }
     body.browser-session #session-message:empty { display: none; }
@@ -137,15 +199,34 @@
 <body>
   <h1>Doomscroller · YouTube</h1>
   <section id="browser-controls" class="panel" hidden aria-label="Start a session">
-    <form id="session-form">
-      <label for="topic">Topic</label>
-      <input id="topic" name="topic" maxlength="200" placeholder="JDM cars, spaceflight, skateboarding…" required>
-      <button id="start-session" type="submit" disabled>Start session</button>
-    </form>
+    <div class="session-toolbar">
+      <form id="session-form">
+        <label for="topic">Topic</label>
+        <input id="topic" name="topic" maxlength="200" placeholder="JDM cars, spaceflight, skateboarding…" required>
+        <button id="start-session" type="submit" disabled>Start session</button>
+      </form>
+      <button id="connect-youtube" class="secondary" type="button">Sign in to YouTube</button>
+      <button id="disconnect-youtube" class="secondary" type="button" hidden>Disconnect YouTube</button>
+    </div>
     <p id="session-message" role="status" aria-live="polite"></p>
   </section>
+  <dialog id="account-setup" aria-labelledby="account-setup-title">
+    <h2 id="account-setup-title">Connect your YouTube account</h2>
+    <p>In Google Cloud, enable YouTube Data API v3 and create a Desktop app OAuth client. If the app is in Testing, add your Google account under Audience → Test users.</p>
+    <p><a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Open Google Cloud OAuth clients</a></p>
+    <form id="oauth-file-form">
+      <label for="oauth-file">Desktop OAuth client JSON</label>
+      <input id="oauth-file" type="file" accept=".json,application/json" required>
+      <div class="controls">
+        <button type="submit">Continue to Google</button>
+        <button id="close-account-setup" class="secondary" type="button">Cancel</button>
+      </div>
+    </form>
+    <p id="setup-error" role="alert"></p>
+  </dialog>
   <div class="workspace">
   <section class="panel player-panel" aria-label="Vertical YouTube video player">
+    <div class="feed-view">
     <div class="player-stage" id="player-stage">
       <div class="feed-slide feed-placeholder" aria-hidden="true">
         <span>Loading next Short…</span><img hidden alt="">
@@ -157,6 +238,41 @@
         <div class="feed-placeholder" aria-hidden="true"><span>Loading next Short…</span><img hidden alt=""></div>
       </div>
     </div>
+      <div id="youtube-account" class="feed-actions" aria-label="Short actions" hidden>
+        <button id="like-video" type="button" aria-pressed="false" disabled>
+          <span class="action-symbol" aria-hidden="true">♡</span><span id="like-label">Like</span>
+        </button>
+        <button id="show-playlists" type="button" disabled>
+          <span class="action-symbol bookmark" aria-hidden="true"></span><span>Save</span>
+        </button>
+      </div>
+    </div>
+    <section id="playlist-panel" aria-label="Save this Short" hidden>
+      <div class="controls">
+        <h2>Save to playlist</h2>
+        <button id="close-playlists" type="button" class="secondary">Done</button>
+      </div>
+      <form id="playlist-form">
+        <label for="playlist">Playlist</label>
+        <select id="playlist"></select>
+        <button id="update-playlist" type="submit" disabled>Save</button>
+      </form>
+      <details id="new-playlist-options">
+        <summary>New playlist</summary>
+        <form id="create-playlist-form">
+          <label for="playlist-name">Name</label>
+          <input id="playlist-name" maxlength="150" required>
+          <label for="playlist-privacy">Visibility</label>
+          <select id="playlist-privacy">
+            <option value="private">Private</option>
+            <option value="unlisted">Unlisted</option>
+            <option value="public">Public</option>
+          </select>
+          <button id="create-playlist" type="submit">Create and save</button>
+        </form>
+      </details>
+    </section>
+    <p id="account-message" role="status" aria-live="polite"></p>
     <p id="player-message" role="status" aria-live="polite">Loading the official YouTube player…</p>
   </section>
 
@@ -188,22 +304,10 @@
     <p id="status">Player state: not ready</p>
     <p id="details">No video loaded</p>
   </section>
-  <section id="youtube-account" class="panel" aria-label="YouTube account" hidden>
-    <div class="controls">
-      <button id="connect-youtube" class="secondary" type="button">Connect YouTube</button>
-      <button id="disconnect-youtube" class="secondary" type="button" hidden>Disconnect</button>
-      <button id="like-video" class="secondary" type="button" hidden>Like</button>
-      <button id="show-playlists" class="secondary" type="button" hidden>Save to playlist</button>
-    </div>
-    <form id="playlist-form" hidden>
-      <label for="playlist">Playlist</label>
-      <select id="playlist" required></select>
-      <button type="submit">Save</button>
-    </form>
-    <p id="account-message" role="status" aria-live="polite"></p>
-  </section>
   <section id="session-summary" class="panel" hidden>
     <h2>Session activity</h2>
+    <button id="reset-preferences" type="button" class="secondary" hidden>Reset feed preferences</button>
+    <p id="preferences-message" role="status"></p>
     <p id="session-counts"></p>
     <ol id="session-activity"></ol>
   </section>
@@ -234,6 +338,10 @@
     let stagedStandby = null;
     let accountBusy = false;
     let playlistVideoId = null;
+    let playlistSaved = null;
+    let ratedCommand = null;
+    let ratingReadyCommand = null;
+    let videoLiked = null;
     let browserSession = null;
     let apiReady = false;
     let sessionBusy = false;
@@ -253,6 +361,8 @@
       el('start-session').disabled = !apiReady || sessionBusy;
       el('start-session').textContent = active ? 'Change topic' : 'Start session';
       el('stop').disabled = !active || state === 'stopping' || sessionBusy;
+      el('reset-preferences').hidden = !browserSession.personalized_feed;
+      el('reset-preferences').disabled = sessionBusy;
       updateSkipControl();
       el('session-message').textContent = sessionNotice || message ||
         (topic ? `${labels[state]} · ${topic}` : (apiReady ? '' : 'Connecting to YouTube…'));
@@ -275,20 +385,54 @@
     }
 
     function updateAccountControls() {
-      const configured = Boolean(browserSession?.account_configured);
       const connected = Boolean(browserSession?.account_connected);
       const ready = connected && !accountBusy && playerReady && activeCommandId &&
         !pendingCommandId && !feedWaiting && !feedAnimating && !sessionStopping;
-      el('youtube-account').hidden = !configured;
+      el('youtube-account').hidden = !browserSession;
       el('connect-youtube').hidden = connected;
       el('connect-youtube').disabled = accountBusy;
       el('disconnect-youtube').hidden = !connected;
       el('disconnect-youtube').disabled = accountBusy;
-      el('like-video').hidden = !connected;
-      el('show-playlists').hidden = !connected;
-      el('like-video').disabled = !ready;
-      el('show-playlists').disabled = !ready;
-      el('playlist-form').hidden = !ready || playlistVideoId !== currentVideoId;
+      const actionDisabled = connected ? !ready : accountBusy;
+      el('like-video').disabled = actionDisabled;
+      const liked = connected && ratedCommand === activeCommandId && videoLiked === true;
+      el('like-video').setAttribute('aria-pressed', String(liked));
+      el('like-video').querySelector('.action-symbol').textContent = liked ? '♥' : '♡';
+      el('like-label').textContent = liked ? 'Liked' : 'Like';
+      if (ready && ratingReadyCommand === activeCommandId && ratedCommand !== activeCommandId) syncLikeStatus();
+      el('show-playlists').disabled = actionDisabled;
+      const playlistOpen = connected && playlistVideoId !== null && playlistVideoId === currentVideoId;
+      el('playlist-panel').hidden = !playlistOpen;
+      el('playlist-form').hidden = !el('playlist').options.length;
+      el('playlist').disabled = !ready;
+      el('update-playlist').disabled = !ready || playlistSaved === null;
+      el('update-playlist').textContent = playlistSaved === true ? 'Remove from playlist' : 'Save to playlist';
+      el('create-playlist').disabled = !ready;
+    }
+
+    async function fetchAccount(action, payload) {
+      const response = await fetch(`/api/youtube/${action}`, {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(payload)
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+      return result;
+    }
+
+    async function syncLikeStatus() {
+      const command = activeCommandId;
+      ratedCommand = command;
+      videoLiked = null;
+      try {
+        const result = await fetchAccount('rating', {video_id: currentVideoId});
+        if (ratedCommand === command && activeCommandId === command && !accountBusy) {
+          videoLiked = result.liked;
+          updateAccountControls();
+        }
+      } catch (_) {
+        // Like will refresh the rating before applying a change.
+      }
     }
 
     async function accountRequest(action, payload = {}) {
@@ -296,15 +440,9 @@
       updateAccountControls();
       el('account-message').textContent = '';
       try {
-        const response = await fetch(`/api/youtube/${action}`, {
-          method: 'POST', headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify(payload)
-        });
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
-        return result;
+        return await fetchAccount(action, payload);
       } catch (error) {
-        el('account-message').textContent = error.message;
+        el(el('account-setup').open ? 'setup-error' : 'account-message').textContent = error.message;
         return null;
       } finally {
         accountBusy = false;
@@ -312,50 +450,191 @@
       }
     }
 
-    el('connect-youtube').addEventListener('click', async () => {
+    function signInPopup() {
       const popup = window.open('about:blank', '_blank');
-      if (!popup) {
-        el('account-message').textContent = 'Allow the sign-in popup and try again.';
+      if (popup) {
+        popup.opener = null;
+      } else {
+        el(el('account-setup').open ? 'setup-error' : 'account-message').textContent =
+          'Allow the sign-in popup and try again.';
+      }
+      return popup;
+    }
+
+    async function connectYouTube(popup, client) {
+      if (playerReady) player.pauseVideo();
+      const result = await accountRequest('connect', client ? {client} : {});
+      if (!result) {
+        popup.close();
         return;
       }
-      popup.opener = null;
-      if (playerReady) player.pauseVideo();
-      const result = await accountRequest('connect');
-      if (result) popup.location = result.url;
-      else popup.close();
+      browserSession.account_configured = true;
+      el('account-setup').close();
+      el('oauth-file-form').reset();
+      popup.location = result.url;
+      el('account-message').textContent = 'Finish signing in with Google, then return here.';
+    }
+
+    el('connect-youtube').addEventListener('click', () => {
+      if (!browserSession?.account_configured) {
+        el('setup-error').textContent = '';
+        el('account-setup').showModal();
+        return;
+      }
+      const popup = signInPopup();
+      if (popup) connectYouTube(popup);
+    });
+    el('close-account-setup').addEventListener('click', () => el('account-setup').close());
+    el('oauth-file-form').addEventListener('submit', async event => {
+      event.preventDefault();
+      if (accountBusy) return;
+      const file = el('oauth-file').files[0];
+      el('setup-error').textContent = '';
+      if (file.size > 16 * 1024) {
+        el('setup-error').textContent = 'Choose a Google Desktop OAuth client JSON file under 16 KB.';
+        return;
+      }
+      const popup = signInPopup();
+      if (!popup) return;
+      const submit = event.submitter;
+      submit.disabled = true;
+      try {
+        const {installed} = JSON.parse(await file.text());
+        const {client_id, client_secret} = installed;
+        await connectYouTube(popup, {installed: {client_id, client_secret}});
+      } catch (_) {
+        popup.close();
+        el('setup-error').textContent = 'Choose a valid Google Desktop OAuth client JSON file.';
+      } finally {
+        submit.disabled = false;
+      }
     });
     el('disconnect-youtube').addEventListener('click', async () => {
       if (await accountRequest('disconnect')) {
-        playlistVideoId = null;
+        closePlaylists();
+        ratedCommand = null;
+        videoLiked = null;
         browserSession.account_connected = false;
         updateAccountControls();
       }
     });
+
     el('like-video').addEventListener('click', async () => {
-      const result = await accountRequest('like', {video_id: currentVideoId});
-      if (result) el('account-message').textContent = 'Liked on YouTube.';
-    });
-    el('show-playlists').addEventListener('click', async () => {
-      const videoId = currentVideoId;
-      const result = await accountRequest('playlists');
-      if (!result || currentVideoId !== videoId) return;
-      if (!result.playlists.length) {
-        el('account-message').textContent = 'Create a playlist on YouTube, then try again.';
+      if (!browserSession?.account_connected) {
+        el('connect-youtube').click();
         return;
       }
-      el('playlist').replaceChildren(...result.playlists.map(playlist =>
-        new Option(playlist.title, playlist.id)));
+      const videoId = currentVideoId;
+      const command = activeCommandId;
+      let liked = ratedCommand === command ? videoLiked : null;
+      if (liked === null) {
+        const rating = await accountRequest('rating', {video_id: videoId});
+        if (!rating || activeCommandId !== command) return;
+        liked = rating.liked;
+      }
+      const result = await accountRequest('like', {video_id: videoId, liked: !liked});
+      if (!result || activeCommandId !== command) return;
+      ratedCommand = command;
+      videoLiked = result.liked;
+      updateAccountControls();
+      el('account-message').textContent = result.liked ? 'Liked on YouTube.' : 'Like removed.';
+    });
+
+    function closePlaylists() {
+      playlistVideoId = null;
+      playlistSaved = null;
+      el('new-playlist-options').open = false;
+      el('create-playlist-form').reset();
+    }
+
+    async function checkPlaylistMembership() {
+      const videoId = playlistVideoId;
+      const playlistId = el('playlist').value;
+      playlistSaved = null;
+      updateAccountControls();
+      if (!videoId || !playlistId) return;
+      const result = await accountRequest('membership', {video_id: videoId, playlist_id: playlistId});
+      if (!result || playlistVideoId !== videoId || el('playlist').value !== playlistId) return;
+      playlistSaved = result.saved;
+      updateAccountControls();
+    }
+
+    el('show-playlists').addEventListener('click', async () => {
+      if (!browserSession?.account_connected) {
+        el('connect-youtube').click();
+        return;
+      }
+      if (playlistVideoId === currentVideoId) {
+        closePlaylists();
+        updateAccountControls();
+        return;
+      }
+      const videoId = currentVideoId;
+      if (playerReady) player.pauseVideo();
+      const result = await accountRequest('playlists');
+      if (!result || currentVideoId !== videoId) return;
+      el('playlist').replaceChildren(...result.playlists.map(playlist => new Option(playlist.title, playlist.id)));
       playlistVideoId = videoId;
       updateAccountControls();
-      el('playlist').focus();
+      if (result.playlists.length) {
+        el('playlist').focus();
+        await checkPlaylistMembership();
+      } else {
+        el('new-playlist-options').open = true;
+        el('playlist-name').focus();
+      }
     });
+    el('close-playlists').addEventListener('click', () => {
+      closePlaylists();
+      updateAccountControls();
+      el('show-playlists').focus();
+    });
+    el('playlist').addEventListener('change', checkPlaylistMembership);
+
     el('playlist-form').addEventListener('submit', async event => {
       event.preventDefault();
-      if (el('playlist-form').hidden) return;
+      if (playlistSaved === null || accountBusy) return;
       const videoId = playlistVideoId;
-      playlistVideoId = null;
-      const result = await accountRequest('save', {video_id: videoId, playlist_id: el('playlist').value});
-      if (result) el('account-message').textContent = 'Saved to your playlist.';
+      const playlistId = el('playlist').value;
+      const action = playlistSaved ? 'remove' : 'save';
+      const result = await accountRequest(action, {video_id: videoId, playlist_id: playlistId});
+      if (playlistVideoId !== videoId || el('playlist').value !== playlistId) return;
+      if (!result) {
+        const error = el('account-message').textContent;
+        await checkPlaylistMembership();
+        if (playlistVideoId === videoId) el('account-message').textContent = error;
+        return;
+      }
+      playlistSaved = result.saved;
+      updateAccountControls();
+      el('account-message').textContent = result.saved ? 'Saved to your playlist.' : 'Removed from your playlist.';
+    });
+
+    el('create-playlist-form').addEventListener('submit', async event => {
+      event.preventDefault();
+      if (accountBusy || playlistVideoId === null) return;
+      const videoId = playlistVideoId;
+      const result = await accountRequest('create-playlist', {
+        title: el('playlist-name').value,
+        privacy: el('playlist-privacy').value
+      });
+      if (!result) return;
+      if (playlistVideoId !== videoId) {
+        el('account-message').textContent = 'Playlist created. Select it to save a Short.';
+        return;
+      }
+      const playlist = result.playlist;
+      el('playlist').add(new Option(playlist.title, playlist.id, false, true));
+      el('create-playlist-form').reset();
+      el('new-playlist-options').open = false;
+      playlistSaved = false;
+      const saved = await accountRequest('save', {video_id: videoId, playlist_id: playlist.id});
+      if (playlistVideoId !== videoId) return;
+      playlistSaved = Boolean(saved?.saved);
+      updateAccountControls();
+      const details = el('account-message').textContent;
+      el('account-message').textContent = saved ? 'Playlist created and Short saved.' :
+        `Playlist created. The Short could not be saved. ${details}`;
     });
 
     async function pollSession() {
@@ -379,6 +658,14 @@
           setInterval(pollSession, 1000);
         }
         if (sessionNotice === 'Connection to Doomscroller lost.') sessionNotice = '';
+        if (status.account_connected && !browserSession?.account_connected) {
+          el('account-message').textContent = 'YouTube connected.';
+        }
+        if (!status.account_connected && browserSession?.account_connected) {
+          ratedCommand = null;
+          videoLiked = null;
+          playlistVideoId = null;
+        }
         browserSession = status;
         renderSession();
       } catch (_) {
@@ -416,6 +703,11 @@
         renderSession();
       }
     }
+
+    el('reset-preferences').addEventListener('click', async () => {
+      await sessionRequest('reset-preferences');
+      if (!sessionNotice) el('preferences-message').textContent = 'Preferences cleared. Future batches start fresh.';
+    });
 
     async function postEvent(payload) {
       try {
@@ -473,6 +765,11 @@
           type: 'command_result', command_id: commandId, success: true,
           video_id: currentVideoId, player_state: stateName(state),
           message: state === 1 ? 'Video is playing' : 'Video loaded and cued; playback may require a click'
+        }).then(() => {
+          if (activeCommandId === commandId) {
+            ratingReadyCommand = commandId;
+            updateAccountControls();
+          }
         });
         warmStandby();
       }
@@ -712,7 +1009,7 @@
       player = null;
       playerReady = false;
       currentVideoId = null;
-      playlistVideoId = null;
+      closePlaylists();
       pendingCommandId = null;
       activeCommandId = null;
       activeVideoPlayed = false;
@@ -745,7 +1042,7 @@
         }
         prepareFeedPreview(command.next_preview);
         currentVideoId = command.video_id;
-        playlistVideoId = null;
+        closePlaylists();
         el('account-message').textContent = '';
         pendingCommandId = command.command_id;
         activeCommandId = command.command_id;
@@ -829,10 +1126,11 @@
       activeCommandId = null;
       activeVideoPlayed = false;
       updateSkipControl();
+      const currentTime = player.getCurrentTime();
       player.stopVideo();
       beginFeedAdvance();
       postEvent({type: 'player_state', player_state: 'skipped',
-        command_id: commandId, video_id: currentVideoId});
+        command_id: commandId, video_id: currentVideoId, current_time: currentTime});
     });
     el('stop').addEventListener('click', () => {
       if (browserSession) {
