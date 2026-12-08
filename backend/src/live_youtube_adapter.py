@@ -53,7 +53,7 @@ class LiveYouTubeAdapter(PlatformAdapter):
         bridge,
         *,
         prepare_next: Callable[[VideoCandidate | None], None] | None = None,
-        rank_upcoming: Callable[[list[VideoCandidate]], list[VideoCandidate]] | None = None,
+        rank_upcoming: Callable[[list[VideoCandidate], tuple[str, ...]], list[VideoCandidate]] | None = None,
     ) -> None:
         self.discovery = discovery
         self.bridge = bridge
@@ -245,11 +245,13 @@ class LiveYouTubeAdapter(PlatformAdapter):
             candidate = self._known[candidate_id]
             # The already prepared clip plays first. Rerank its successors using the latest feedback.
             if self.rank_upcoming is not None and eligible:
-                ranked = self.rank_upcoming([self._known[item_id] for item_id in eligible])
+                recent_creators = ()
                 if len(self._viewed_ids) % 4 == 2:
                     recent_ids = [*self._back_stack[-3:], self._current_id, candidate_id]
-                    recent_channels = [self._known[item_id].channel for item_id in recent_ids if item_id in self._known]
-                    ranked[:5] = sorted(ranked[:5], key=lambda item: recent_channels.count(item.channel))
+                    recent_creators = tuple(
+                        self._known[item_id].channel.casefold() for item_id in recent_ids if item_id in self._known
+                    )
+                ranked = self.rank_upcoming([self._known[item_id] for item_id in eligible], recent_creators)
                 eligible = [item.video_id for item in ranked]
             following_id = eligible[0] if eligible else None
             if self.prepare_next is not None:

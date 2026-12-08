@@ -38,6 +38,12 @@ class FeedPreferences:
                 )
             """)
             self._expire(connection, time.time())
+            # Earlier builds treated a skip before any observed playback as negative feedback.
+            connection.execute("""
+                DELETE FROM feedback WHERE signal = 'watch'
+                AND video IN (SELECT video FROM watch_time WHERE seconds = 0)
+            """)
+            connection.execute("DELETE FROM watch_time WHERE seconds = 0")
 
     @staticmethod
     def _expire(connection, now):
@@ -91,13 +97,13 @@ class FeedPreferences:
             return
         features, duration = details
         if (isinstance(watched_seconds, bool) or not isinstance(watched_seconds, (int, float))
-                or not 0 <= watched_seconds <= 600):
+                or not 0 < watched_seconds <= 600):
             return
         seconds = min(watched_seconds, duration) if duration else watched_seconds
         fraction = seconds / duration if duration else min(1.0, seconds / 30)
         if state == "skipped" and seconds <= 3 and fraction < 0.6:
             weight = -1.0
-        elif seconds == 0 or (state == "left" and seconds < 2):
+        elif state == "left" and seconds < 2:
             return
         else:
             # Fraction prevents very short clips from being penalized purely for length.
@@ -116,7 +122,10 @@ class FeedPreferences:
             connection.execute("DELETE FROM feedback")
             connection.execute("DELETE FROM watch_time")
 
-    def rank(self, candidates: list[VideoCandidate], recent: set[str], *, explore: bool = True) -> list[VideoCandidate]:
+    def rank(
+        self, candidates: list[VideoCandidate], recent: set[str], *,
+        explore: bool = True, recent_creators: tuple[str, ...] = (),
+    ) -> list[VideoCandidate]:
         features = {candidate.video_id: self._features(candidate) for candidate in candidates}
         with self._lock:
             for candidate in candidates:
@@ -138,7 +147,13 @@ class FeedPreferences:
             historical.update(video for (video,) in connection.execute("SELECT video FROM watch_time"))
         historical.update(video for video, signal, *_ in rows if signal == "watch")
         recent = recent | historical
+        saved_videos: set[str] = set()
         for video, signal, terms, weight, at in rows:
+            if signal.startswith("save:"):
+                # The newest remaining save contributes once, regardless of playlist count.
+                if video in saved_videos:
+                    continue
+                saved_videos.add(video)
             if signal in ("watch", "like"):
                 seeds.pop(video, None)
             terms = json.loads(terms)
@@ -148,7 +163,7 @@ class FeedPreferences:
         for terms, seed_weight in seeds.values():
             for term, importance in terms.items():
                 weights[term] += seed_weight * importance / math.sqrt(max(1, len(terms)))
-        if not weights:
+        if not weights and not recent_creators:
             return candidates
 
         def score(candidate):
@@ -160,6 +175,8 @@ class FeedPreferences:
         repeats = [item for item in candidates if item.video_id in recent]
         # Keep one in four slots in the discovery order so the feed can learn new interests.
         ranked = sorted(fresh, key=score, reverse=True)
+        if recent_creators:
+            ranked[:5] = sorted(ranked[:5], key=lambda item: recent_creators.count(item.channel.casefold()))
         if not explore:
             return ranked + repeats
         remaining = {item.video_id for item in fresh}

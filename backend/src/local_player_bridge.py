@@ -319,16 +319,18 @@ class LocalPlayerBridge:
         )
         return command_id
 
-    def rank_candidates(self, candidates, recent, *, explore=True):
+    def rank_candidates(self, candidates, recent, *, explore=True, recent_creators=()):
         if self.preferences is not None:
             try:
-                return self.preferences.rank(candidates, recent, explore=explore)
+                return self.preferences.rank(candidates, recent, explore=explore, recent_creators=recent_creators)
             except (OSError, sqlite3.Error):
                 logger.warning("Could not read local feed preferences.")
         return candidates
 
-    def rank_upcoming(self, candidates):
-        return self.rank_candidates(candidates, set(self.recent_video_ids()), explore=False)
+    def rank_upcoming(self, candidates, recent_creators):
+        return self.rank_candidates(
+            candidates, set(self.recent_video_ids()), explore=False, recent_creators=recent_creators
+        )
 
     def _learn_preference(self, method: str, *args) -> None:
         if self.preferences is not None:

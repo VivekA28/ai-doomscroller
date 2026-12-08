@@ -78,7 +78,7 @@ class LiveYouTubeAdapterRecoveryTests(unittest.TestCase):
         prepared = []
         prefer_later_clip = False
 
-        def rank(candidates):
+        def rank(candidates, recent_creators):
             if prefer_later_clip:
                 return sorted(candidates, key=lambda candidate: candidate.video_id == "44444444444", reverse=True)
             return candidates
